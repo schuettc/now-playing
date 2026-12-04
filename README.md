@@ -81,7 +81,7 @@ uv run python scripts/discogs_sync.py
 cd ~/now-playing && sudo bash pi/systemd/install.sh
 ```
 
-Open `http://<pi-hostname>.local:8080/` in a browser.
+Open `http://<pi-hostname>.local:8080/` in a browser. `/wrapped` taps through your year of vinyl in slides and ends with a shareable card.
 
 ### Ask Claude
 

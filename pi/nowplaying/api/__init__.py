@@ -4,6 +4,7 @@ Routes registered here:
 
 - GET /, /identify      → kiosk/dist/index.html
 - GET /dashboard        → pi/nowplaying/static/dashboard.html
+- GET /wrapped          → pi/nowplaying/static/wrapped.html
 - GET /assets/*         → kiosk/dist/assets/* (Vite output)
 - GET /fixtures/*       → kiosk/dist/fixtures/* (placeholder SVG covers)
 - GET /art/<id>         → the release's art override, else
@@ -55,6 +56,7 @@ from nowplaying.api.pages import (
     dashboard_page_handler,
     identify_page_handler,
     index_handler,
+    wrapped_page_handler,
 )
 from nowplaying.api.request_guard import request_guard
 from nowplaying.api.snapshot import (
@@ -87,6 +89,7 @@ __all__ = [
     "now_playing_snapshot_handler",
     "parse_args",
     "serve",
+    "wrapped_page_handler",
     "ws_handler",
     "_parse_override_post_body",
     "_resolve_album_context_key",
@@ -130,6 +133,7 @@ def make_app() -> web.Application:
     app.router.add_get("/api/now-playing", now_playing_snapshot_handler)
     app.router.add_get("/identify", identify_page_handler)
     app.router.add_get("/dashboard", dashboard_page_handler)
+    app.router.add_get("/wrapped", wrapped_page_handler)
     app.router.add_get("/", index_handler)
 
     if KIOSK_DIST.exists():
