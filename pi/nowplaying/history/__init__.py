@@ -68,6 +68,7 @@ from .scrobble import (
     _scrobbled_ids,
     _should_scrobble,
 )
+from .wrapped import wrapped_summary
 
 __all__ = [
     "ALBUM_SESSION_GAP_S",
@@ -126,4 +127,5 @@ __all__ = [
     "record_play",
     "register",
     "top_albums",
+    "wrapped_summary",
 ]
