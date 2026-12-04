@@ -8,7 +8,7 @@ Drop a needle. The display will show what's playing within ~15 seconds. Most of 
 
 Some records will need one tap from you when a track changes — the system asks "Yes, that's [track name]?" and you confirm. The next time you play that same record, it won't ask again. **The kiosk gets smarter the more you play.**
 
-Open `/wrapped` on your phone for a recap of the year's vinyl: minutes played, top records and artists, your listening clock, and a card to save as a PNG (`?year=2025` for another year).
+Open `/wrapped` on your phone for a recap of the year's vinyl: minutes played, top records and artists, your listening clock, and a card to save as a PNG. Tap or use **Back** and **Next** to move between slides; `?year=2025` shows another year. The [README](../README.md#wrapped-your-year-on-vinyl) says how it counts and how to get it on an existing install.
 
 ## What you see on the screen
 

@@ -81,7 +81,7 @@ uv run python scripts/discogs_sync.py
 cd ~/now-playing && sudo bash pi/systemd/install.sh
 ```
 
-Open `http://<pi-hostname>.local:8080/` in a browser. `/wrapped` taps through your year of vinyl in slides and ends with a shareable card.
+Open `http://<pi-hostname>.local:8080/` in a browser. For a recap of your year on vinyl, see [Wrapped](#wrapped-your-year-on-vinyl).
 
 ### Ask Claude
 
@@ -91,8 +91,35 @@ The repo ships with a Claude Code skills bundle under `.claude/skills/` that act
 - *"The orchestrator service won't start"* → systematic troubleshooting
 - *"What's playing right now?"* → live state query
 - *"Show me recent recognitions"* → read-only runtime inspection
+- *"How many minutes of vinyl did I play this year?"* → your Wrapped recap, and how to open it
 
 No explicit invocation needed; describe the situation and the relevant skill activates.
+
+## Wrapped: your year on vinyl
+
+Every record the kiosk recognises goes into a play log on the Pi. Wrapped turns a year of that log into slides you tap through on your phone, like Spotify Wrapped, and ends with a square card you can save and post.
+
+**Open it.** On a phone or laptop on the same network as the Pi, go to:
+
+```
+http://<pi-hostname>.local:8080/wrapped
+```
+
+It's also linked from the top of `/dashboard`. Tap the right side of a slide (or press **Next**) to go on, the left side (or **Back**) to go back; arrow keys work on a laptop.
+
+**What it shows:** minutes of vinyl played, your top record and the five after it with their covers, your top artists, the track you played most, the hours and weekdays you listen, and your longest session and streak. The last slide's **Download PNG** saves the share card as `now-playing-wrapped-<year>.png`.
+
+**Another year:** add `?year=`, for example `/wrapped?year=2025`. It covers the current year by default, in the Pi's time zone.
+
+**How it counts.** Only vinyl plays count; AirPlay and streaming are left out. Plays less than three minutes apart are joined into one listening session, and minutes are the sessions' total length, so the seconds before each track is recognised still count. Nothing leaves the Pi except the picture you choose to save.
+
+**Getting it on an existing install.** Wrapped needs no setup or keys. Pull the latest code on the Pi and restart the orchestrator:
+
+```bash
+ssh <pi-host> 'cd ~/now-playing && git pull && sudo systemctl restart nowplaying-orchestrator'
+```
+
+The JSON behind the page is at `/api/history/wrapped?year=<year>` if you want the numbers yourself.
 
 ## Scope
 
