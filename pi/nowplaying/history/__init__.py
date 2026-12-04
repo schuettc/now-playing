@@ -50,6 +50,7 @@ from .routes import (
     _parse_int,
     _recent_handler,
     _top_albums_handler,
+    _wrapped_handler,
     register,
 )
 from .scrobble import (
@@ -68,6 +69,7 @@ from .scrobble import (
     _scrobbled_ids,
     _should_scrobble,
 )
+from .wrapped import wrapped_summary
 
 __all__ = [
     "ALBUM_SESSION_GAP_S",
@@ -117,6 +119,7 @@ __all__ = [
     "_top_albums_handler",
     "_within_coalesce_window",
     "_write_lock",
+    "_wrapped_handler",
     "_write_play_row",
     "get_album_stats",
     "heatmap",
@@ -126,4 +129,5 @@ __all__ = [
     "record_play",
     "register",
     "top_albums",
+    "wrapped_summary",
 ]

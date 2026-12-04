@@ -1,0 +1,376 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Wrapped · Now Playing</title>
+<link rel="icon" href="data:,">
+<style>
+  html, body { margin: 0; background: #0b0b0d; }
+  .wr { --muted: rgba(255,255,255,.72); min-height: 100vh; min-height: 100dvh; display: flex; align-items: center; justify-content: center; background: #0b0b0d; color: #f4f4f7; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; -webkit-font-smoothing: antialiased; padding: 24px 0; box-sizing: border-box; user-select: none; -webkit-user-select: none; }
+  .wr * { box-sizing: border-box; }
+  .slide { width: min(100%, 400px); aspect-ratio: 9/16; border-radius: 22px; padding: 38px 28px 28px; position: relative; overflow: hidden; display: flex; flex-direction: column; box-shadow: 0 20px 60px rgba(0,0,0,.5); cursor: pointer; }
+  .slide[hidden] { display: none; }
+  @media (max-width: 480px) { .wr { padding: 0; } .slide { width: 100%; height: 100vh; height: 100dvh; aspect-ratio: auto; border-radius: 0; box-shadow: none; } }
+  .bars { position: absolute; top: 12px; left: 16px; right: 16px; display: flex; gap: 4px; }
+  .bars i { flex: 1; height: 3px; border-radius: 2px; background: rgba(255,255,255,.3); }
+  .bars i.on { background: #fff; }
+  .kicker { font-size: 13px; letter-spacing: .14em; text-transform: uppercase; color: var(--muted); margin-top: 18px; }
+  .slide h1 { font-size: 44px; line-height: 1.02; margin: 14px 0 0; font-weight: 900; letter-spacing: -.02em; }
+  .slide h2 { font-size: 28px; line-height: 1.1; margin: 10px 0 0; font-weight: 850; overflow-wrap: anywhere; }
+  .big { font-size: 92px; font-weight: 900; line-height: .9; letter-spacing: -.04em; margin-top: auto; overflow-wrap: anywhere; }
+  .sub { font-size: 17px; color: var(--muted); margin-top: 10px; line-height: 1.35; }
+  .foot { margin-top: auto; font-size: 12px; color: var(--muted); letter-spacing: .08em; text-transform: uppercase; }
+  .nav { display: flex; align-items: center; margin-top: auto; padding-top: 16px; position: relative; z-index: 1; align-self: stretch; }
+  .foot + .nav, .axis + .nav { margin-top: 0; }
+  .nav span { flex: 1; }
+  .navbtn { font: inherit; font-size: 15px; font-weight: 750; color: #fff; background: rgba(0,0,0,.22); border: 1px solid rgba(255,255,255,.35); border-radius: 999px; min-height: 44px; min-width: 96px; padding: 0 18px; cursor: pointer; }
+  .navbtn:hover { background: rgba(0,0,0,.35); }
+  .navbtn[hidden] { display: inline-block; visibility: hidden; }
+  .art { width: 100%; aspect-ratio: 1; border-radius: 10px; object-fit: cover; box-shadow: 0 14px 40px rgba(0,0,0,.45); display: block; }
+  ol.rank { list-style: none; padding: 0; margin: 18px 0 0; display: flex; flex-direction: column; gap: 12px; }
+  ol.rank li { display: flex; align-items: center; gap: 12px; min-width: 0; }
+  ol.rank li > div { min-width: 0; }
+  ol.rank .n { font-size: 26px; font-weight: 900; width: 26px; flex: none; }
+  ol.rank img, ol.rank .ph { width: 56px; height: 56px; border-radius: 6px; object-fit: cover; flex: none; }
+  ol.rank .t { font-weight: 750; font-size: 16px; line-height: 1.15; overflow-wrap: anywhere; }
+  ol.rank .a { font-size: 13px; color: var(--muted); }
+  .clock { display: flex; align-items: flex-end; gap: 5px; height: 170px; margin-top: auto; }
+  .clock div { flex: 1; background: rgba(255,255,255,.85); border-radius: 3px 3px 0 0; min-height: 2px; }
+  .clock div.peak { background: #fff35c; }
+  .axis { display: flex; justify-content: space-between; font-size: 11px; color: var(--muted); margin-top: 6px; }
+  .disc { position: absolute; width: 420px; height: 420px; border-radius: 50%; right: -180px; bottom: -150px; background: repeating-radial-gradient(circle, #111 0 2px, #1c1c1c 2px 4px); opacity: .55; }
+  .disc::after { content: ""; position: absolute; inset: 38%; border-radius: 50%; background: #ff5a36; }
+  .ph { display: block; background: repeating-radial-gradient(circle, #111 0 1px, #222 1px 3px); position: relative; }
+  .s1 { background: linear-gradient(160deg,#ff5a36,#7a1fa2); }
+  .s2 { background: linear-gradient(160deg,#1db954,#0b5e2a); }
+  .s3 { background: linear-gradient(170deg,#2b2bd6,#0b0b33); }
+  .s4 { background: linear-gradient(170deg,#ff2e88,#4b0b3a); }
+  .s5 { background: linear-gradient(170deg,#ffb020,#a33b00); }
+  .s6 { background: linear-gradient(170deg,#00b3c7,#06334a); }
+  .s7 { background: linear-gradient(170deg,#6b4bff,#1a0b4a); }
+  .s8 { background: linear-gradient(170deg,#222,#000); }
+  .s9 { background: #0b0b0d; justify-content: center; align-items: center; gap: 18px; cursor: default; }
+  .card { width: 100%; aspect-ratio: 1; background: linear-gradient(150deg,#ff5a36,#7a1fa2 60%,#2b2bd6); padding: 22px; border-radius: 16px; display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: auto 1fr auto; gap: 12px; }
+  .card > div { min-width: 0; }
+  .card .title { grid-column: 1/3; font-weight: 900; font-size: 24px; letter-spacing: -.01em; line-height: 1.1; }
+  .card .title small { display: block; font-size: 11px; font-weight: 600; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); margin-bottom: 4px; }
+  .card h3 { font-size: 10px; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); margin: 0 0 6px; }
+  .card p { margin: 0 0 4px; font-size: 13px; font-weight: 700; line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .card .stats { grid-column: 1/3; display: flex; justify-content: space-between; align-items: flex-end; gap: 10px; }
+  .card .stats > div { min-width: 0; }
+  .card .stats b { font-size: 28px; font-weight: 900; display: block; line-height: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .card .stats span { font-size: 10px; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
+  .btn { font: inherit; font-weight: 750; background: #fff; color: #000; border: 0; border-radius: 999px; padding: 12px 24px; min-height: 44px; cursor: pointer; }
+  .ghost { background: transparent; color: #fff; border: 1px solid rgba(255,255,255,.4); }
+  .cap { font-size: 12px; color: var(--muted); text-align: center; }
+  .row { display: flex; gap: 10px; }
+  .spin { width: 120px; height: 120px; border-radius: 50%; margin: auto; background: repeating-radial-gradient(circle,#111 0 2px,#222 2px 4px); position: relative; animation: r 1.6s linear infinite; }
+  .spin::after { content: ""; position: absolute; inset: 38%; border-radius: 50%; background: #ff5a36; }
+  @keyframes r { to { transform: rotate(360deg); } }
+</style>
+</head>
+<body>
+<div class="wr" id="root">
+  <div class="slide s1" style="cursor:default">
+    <div class="kicker">Now Playing · Wrapped</div>
+    <div class="spin"></div>
+    <div class="sub" style="text-align:center">Counting the grooves…</div>
+  </div>
+</div>
+<script>
+"use strict";
+const SLIDES = 9;
+const FONT = '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+const DAYS = ["Mondays", "Tuesdays", "Wednesdays", "Thursdays", "Fridays", "Saturdays", "Sundays"];
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const root = document.getElementById("root");
+const yearParam = new URLSearchParams(location.search).get("year");
+let data = null;
+let current = 0;
+
+function esc(s) {
+  return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+}
+const num = (n) => Number(n).toLocaleString("en-US");
+const plural = (n, one, many) => `${num(n)} ${n === 1 ? one : many}`;
+function hm(minutes) {
+  const h = Math.floor(minutes / 60), m = minutes % 60;
+  return h ? `${h}h ${m}m` : `${m}m`;
+}
+function hourName(h) {
+  if (h === 0 || h === 24) return "midnight";
+  if (h === 12) return "noon";
+  return h < 12 ? `${h}am` : `${h - 12}pm`;
+}
+function hourShort(h) {
+  return h === 0 ? "12am" : h === 12 ? "12pm" : h < 12 ? `${h}am` : `${h - 12}pm`;
+}
+function listWords(items) {
+  if (items.length <= 1) return items.join("");
+  return `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
+}
+function bars(n) {
+  return `<div class="bars">${Array.from({ length: SLIDES }, (_, i) => `<i${i < n ? ' class="on"' : ""}></i>`).join("")}</div>`;
+}
+function cover(album, cls) {
+  if (album.release_id == null) return `<span class="ph ${cls}"></span>`;
+  return `<img class="${cls}" src="/art/${encodeURIComponent(album.release_id)}" alt="" data-cover>`;
+}
+
+function slideTitle(d) {
+  const range = d.last_day.endsWith("-12-31") ? "Jan 1 – Dec 31" : "Jan 1 – today";
+  return `<div class="slide s1">${bars(1)}
+    <div class="kicker">Now Playing · Wrapped</div>
+    <h1>Your ${d.year},<br>on wax.</h1>
+    <div class="sub">${range} · vinyl only</div>
+    <div class="disc"></div>
+    <div class="foot">Tap or press Start →</div></div>`;
+}
+function slideMinutes(d) {
+  const hours = Math.round(d.minutes / 60);
+  return `<div class="slide s2">${bars(2)}
+    <div class="kicker">You spun</div>
+    <div class="big">${num(d.minutes)}</div>
+    <h2>minutes of vinyl</h2>
+    <div class="sub">That's ${plural(hours, "hour", "hours")}: about ${plural(d.sides, "record side", "record sides")}, dropped, flipped and played across ${plural(d.days, "day", "days")}.</div>
+    <div class="foot">${plural(d.sessions, "listening session", "listening sessions")}</div></div>`;
+}
+function slideTop1(d) {
+  const a = d.top_albums[0];
+  return `<div class="slide s3">${bars(3)}
+    <div class="kicker">Your #1 record</div>
+    <div style="margin-top:22px">${cover(a, "art")}</div>
+    <h2 style="margin-top:20px">${esc(a.album)}</h2>
+    <div class="sub">${esc(a.artist)} · on the platter ${plural(a.sessions, "time", "times")}, ${hm(a.minutes)} in all.</div></div>`;
+}
+function slideAlbums(d) {
+  const rows = d.top_albums.map((a, i) => `<li><span class="n">${i + 1}</span>${cover(a, "")}<div><div class="t">${esc(a.album)}</div><div class="a">${esc(a.artist)} · ${num(a.minutes)} min</div></div></li>`).join("");
+  return `<div class="slide s4">${bars(4)}
+    <div class="kicker">Top records</div>
+    <ol class="rank">${rows}</ol>
+    <div class="foot">${plural(d.albums_count, "different record", "different records")}</div></div>`;
+}
+function slideArtists(d) {
+  const sizes = [24, 22, 20, 16, 16];
+  const rows = d.top_artists.map((a, i) => `<li><span class="n">${i + 1}</span><div><div class="t" style="font-size:${sizes[i]}px">${esc(a.artist)}</div><div class="a">${hm(a.minutes)}</div></div></li>`).join("");
+  return `<div class="slide s5">${bars(5)}
+    <div class="kicker">Top artists</div>
+    <ol class="rank" style="gap:16px">${rows}</ol>
+    <div class="foot">${plural(d.artists_count, "artist", "artists")} in the rotation</div></div>`;
+}
+function slideTrack(d) {
+  const t = d.top_track;
+  const size = t.title.length > 24 ? 40 : t.title.length > 12 ? 56 : 72;
+  return `<div class="slide s6">${bars(6)}
+    <div class="kicker">The needle kept finding</div>
+    <div class="big" style="font-size:${size}px">“${esc(t.title)}”</div>
+    <h2>${esc(t.artist)}</h2>
+    <div class="sub">${plural(t.plays, "play", "plays")}.</div>
+    <div class="foot">${plural(d.tracks_count, "different track", "different tracks")} heard</div></div>`;
+}
+function weekdayLine(w) {
+  const busiest = w.indexOf(Math.max(...w));
+  const resting = DAYS.filter((_, i) => w[i] === 0);
+  let line = `${DAYS[busiest]} are record day.`;
+  if (resting.length) line += ` ${listWords(resting)}, the turntable rests.`;
+  else line += ` ${DAYS[w.indexOf(Math.min(...w))]} are the quietest.`;
+  return line;
+}
+function slideClock(d) {
+  const h = d.hours;
+  const peak = h.indexOf(Math.max(...h));
+  let lo = h.findIndex((m) => m > 0), hi = 23 - [...h].reverse().findIndex((m) => m > 0);
+  if (lo < 0) { lo = 0; hi = 23; }
+  const max = Math.max(...h) || 1;
+  const cols = [];
+  for (let i = lo; i <= hi; i++) cols.push(`<div${i === peak ? ' class="peak"' : ""} style="height:${Math.max(1, Math.round(h[i] / max * 100))}%"></div>`);
+  const span = hi - lo;
+  const ticks = span < 3 ? [lo, hi] : [lo, lo + Math.round(span / 3), lo + Math.round(2 * span / 3), hi];
+  return `<div class="slide s7">${bars(7)}
+    <div class="kicker">Your listening clock</div>
+    <h1 style="font-size:38px">You're a<br>${hourShort(peak)} spinner.</h1>
+    <div class="sub">${weekdayLine(d.weekdays)}</div>
+    <div class="clock">${cols.join("")}</div>
+    <div class="axis">${ticks.map((t) => `<span>${hourName(t)}</span>`).join("")}</div></div>`;
+}
+function slideSession(d) {
+  const s = d.longest_session;
+  const when = new Date(s.started_at * 1000);
+  const albums = s.albums.length > 3 ? [...s.albums.slice(0, 3), `${s.albums.length - 3} more`] : s.albums;
+  const tail = s.albums.length > 1 ? ", back to back." : ".";
+  return `<div class="slide s8">${bars(8)}
+    <div class="kicker">Longest session</div>
+    <div class="big" style="font-size:80px">${hm(s.minutes)}</div>
+    ${s.artist ? `<h2>of ${esc(s.artist)}</h2>` : ""}
+    <div class="sub">${MONTHS[when.getMonth()]} ${when.getDate()}${albums.length ? ": " + esc(listWords(albums)) + tail : "."}</div>
+    <div class="foot">Longest streak: ${plural(d.streak_days, "day", "days")}${d.streak_days > 1 ? " in a row" : ""}</div></div>`;
+}
+function slideShare(d) {
+  const t = d.top_track;
+  const ps = (list, key) => list.map((x, i) => `<p>${i + 1} ${esc(x[key])}</p>`).join("");
+  return `<div class="slide s9" data-share>${bars(9)}
+    <div class="card">
+      <div class="title"><small>Now Playing · Wrapped ${d.year}</small>${num(d.minutes)} minutes on vinyl</div>
+      <div><h3>Top records</h3>${ps(d.top_albums, "album")}</div>
+      <div><h3>Top artists</h3>${ps(d.top_artists, "artist")}</div>
+      <div class="stats"><div><b>${num(d.albums_count)}</b><span>records</span></div><div><b>${num(d.artists_count)}</b><span>artists</span></div><div><b>“${esc(t.title)}”</b><span>top track</span></div></div>
+    </div>
+    <div class="row"><button class="btn ghost" type="button" data-again>Watch again</button><button class="btn" type="button" data-download>Download PNG</button></div>
+    <div class="cap">Saves now-playing-wrapped-${d.year}.png</div></div>`;
+}
+
+function navRow(n) {
+  const back = `<button class="navbtn" type="button" data-prev${n === 0 ? " hidden" : ""}>‹ Back</button>`;
+  const next = `<button class="navbtn" type="button" data-next${n === SLIDES - 1 ? " hidden" : ""}>${n === 0 ? "Start" : "Next"} ›</button>`;
+  return `<div class="nav">${back}<span></span>${next}</div>`;
+}
+function show(i) {
+  current = Math.max(0, Math.min(SLIDES - 1, i));
+  root.querySelectorAll(".slide").forEach((el, n) => { el.hidden = n !== current; });
+}
+function renderLoading() {
+  root.innerHTML = `<div class="slide s1" style="cursor:default">
+    <div class="kicker">Now Playing · Wrapped</div>
+    <div class="spin"></div>
+    <div class="sub" style="text-align:center">Counting the grooves…</div></div>`;
+}
+function renderEmpty(year) {
+  const now = new Date().getFullYear();
+  const hint = year !== now ? `<div class="foot" style="margin-top:24px">Try <b style="color:#fff">/wrapped?year=${now}</b></div>` : "";
+  root.innerHTML = `<div class="slide s8" style="cursor:default">
+    <div class="kicker">Now Playing · Wrapped ${year}</div>
+    <div class="disc"></div>
+    <h1 style="margin-top:auto">Nothing on the platter yet.</h1>
+    <div class="sub">No records were played in ${year}. Drop the needle and come back.</div>${hint}</div>`;
+}
+function renderError() {
+  root.innerHTML = `<div class="slide s8" style="cursor:default">
+    <div class="kicker">Now Playing · Wrapped</div>
+    <h1 style="margin-top:auto">Couldn't reach the record log.</h1>
+    <div class="sub">The Pi didn't answer. Check it's on, then try again.</div>
+    <div style="margin-top:24px"><button class="btn" type="button" data-retry>Try again</button></div></div>`;
+  root.querySelector("[data-retry]").addEventListener("click", load);
+}
+function renderSlides(d) {
+  root.innerHTML = [slideTitle, slideMinutes, slideTop1, slideAlbums, slideArtists, slideTrack, slideClock, slideSession, slideShare].map((f) => f(d)).join("");
+  root.querySelectorAll("img[data-cover]").forEach((img) => {
+    img.addEventListener("error", () => {
+      const ph = document.createElement("span");
+      ph.className = `ph ${img.className}`;
+      img.replaceWith(ph);
+    }, { once: true });
+  });
+  root.querySelectorAll(".slide").forEach((el, n) => {
+    el.insertAdjacentHTML("beforeend", navRow(n));
+    el.querySelector("[data-prev]").addEventListener("click", () => show(current - 1));
+    el.querySelector("[data-next]").addEventListener("click", () => show(current + 1));
+    el.addEventListener("click", (e) => {
+      if (e.target.closest("button")) return;
+      const box = el.getBoundingClientRect();
+      show(e.clientX - box.left < box.width / 3 ? current - 1 : current + 1);
+    });
+  });
+  root.querySelector("[data-again]").addEventListener("click", () => show(0));
+  root.querySelector("[data-download]").addEventListener("click", () => downloadCard(d));
+  show(0);
+}
+
+async function load() {
+  renderLoading();
+  try {
+    const q = yearParam ? `?year=${encodeURIComponent(yearParam)}` : "";
+    const res = await fetch(`/api/history/wrapped${q}`, { cache: "no-store" });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    data = await res.json();
+  } catch (e) {
+    renderError();
+    return;
+  }
+  if (!data.minutes || !data.top_albums.length || !data.top_track) renderEmpty(data.year);
+  else renderSlides(data);
+}
+
+document.addEventListener("keydown", (e) => {
+  if (!data || !root.querySelector("[data-share]")) return;
+  if (e.key === "ArrowRight") show(current + 1);
+  else if (e.key === "ArrowLeft") show(current - 1);
+});
+
+function fit(ctx, text, width) {
+  if (ctx.measureText(text).width <= width) return text;
+  let s = text;
+  while (s.length > 1 && ctx.measureText(`${s}…`).width > width) s = s.slice(0, -1);
+  return `${s}…`;
+}
+function drawCard(d) {
+  const S = 1080, P = 66, MUTED = "rgba(255,255,255,.72)";
+  const c = document.createElement("canvas");
+  c.width = S; c.height = S;
+  const ctx = c.getContext("2d");
+  const g = ctx.createLinearGradient(S * 0.25, 0, S * 0.75, S);
+  g.addColorStop(0, "#ff5a36"); g.addColorStop(0.6, "#7a1fa2"); g.addColorStop(1, "#2b2bd6");
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, S, S);
+  ctx.textBaseline = "top";
+  const inner = S - 2 * P;
+  const col = (inner - 36) / 2;
+
+  ctx.fillStyle = MUTED;
+  ctx.font = `600 34px ${FONT}`;
+  ctx.letterSpacing = "4px";
+  ctx.fillText(fit(ctx, `NOW PLAYING · WRAPPED ${d.year}`, inner), P, P);
+  ctx.letterSpacing = "0px";
+  ctx.fillStyle = "#fff";
+  ctx.font = `900 72px ${FONT}`;
+  ctx.fillText(fit(ctx, `${num(d.minutes)} minutes on vinyl`, inner), P, P + 50);
+
+  const top = P + 180;
+  const column = (x, heading, items) => {
+    ctx.fillStyle = MUTED;
+    ctx.font = `700 30px ${FONT}`;
+    ctx.letterSpacing = "4px";
+    ctx.fillText(heading, x, top);
+    ctx.letterSpacing = "0px";
+    ctx.fillStyle = "#fff";
+    ctx.font = `700 40px ${FONT}`;
+    items.forEach((t, i) => ctx.fillText(fit(ctx, `${i + 1} ${t}`, col), x, top + 56 + i * 60));
+  };
+  column(P, "TOP RECORDS", d.top_albums.map((a) => a.album));
+  column(P + col + 36, "TOP ARTISTS", d.top_artists.map((a) => a.artist));
+
+  const stats = [[num(d.albums_count), "RECORDS"], [num(d.artists_count), "ARTISTS"], [`“${d.top_track.title}”`, "TOP TRACK"]];
+  const bottom = S - P;
+  ctx.textBaseline = "alphabetic";
+  const third = inner / 3;
+  stats.forEach(([value, label], i) => {
+    const align = i === 0 ? "left" : i === 1 ? "center" : "right";
+    const x = i === 0 ? P : i === 1 ? S / 2 : S - P;
+    ctx.textAlign = align;
+    ctx.fillStyle = "#fff";
+    ctx.font = `900 84px ${FONT}`;
+    ctx.fillText(fit(ctx, value, i === 2 ? third + 40 : third - 40), x, bottom - 48);
+    ctx.fillStyle = MUTED;
+    ctx.font = `600 30px ${FONT}`;
+    ctx.letterSpacing = "3px";
+    ctx.fillText(label, x, bottom);
+    ctx.letterSpacing = "0px";
+  });
+  return c;
+}
+function downloadCard(d) {
+  drawCard(d).toBlob((blob) => {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `now-playing-wrapped-${d.year}.png`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  }, "image/png");
+}
+
+load();
+</script>
+</body>
+</html>

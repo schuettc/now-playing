@@ -3,10 +3,12 @@ from __future__ import annotations
 
 import asyncio
 import time
+from datetime import date
 
 from aiohttp import web
 
 from .queries import get_album_stats, heatmap, recent, top_albums
+from .wrapped import wrapped_summary
 
 
 async def _album_stats_handler(request: web.Request) -> web.Response:
@@ -74,9 +76,17 @@ async def _heatmap_handler(request: web.Request) -> web.Response:
     return web.json_response({"days": days, "items": items})
 
 
+async def _wrapped_handler(request: web.Request) -> web.Response:
+    this_year = date.today().year
+    year = _parse_int(request.query.get("year"), this_year, 2000, 9998)
+    summary = await asyncio.to_thread(wrapped_summary, year)
+    return web.json_response(summary)
+
+
 def register(app: web.Application) -> None:
     app.router.add_get("/history", _history_handler)
     app.router.add_get("/api/album-stats", _album_stats_handler)
     app.router.add_get("/api/history/top-albums", _top_albums_handler)
     app.router.add_get("/api/history/recent", _recent_handler)
     app.router.add_get("/api/history/heatmap", _heatmap_handler)
+    app.router.add_get("/api/history/wrapped", _wrapped_handler)

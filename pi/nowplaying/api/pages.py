@@ -40,3 +40,10 @@ async def dashboard_page_handler(_request: web.Request) -> web.Response:
     if not page.exists():
         return web.Response(status=503, text="dashboard page missing")
     return web.FileResponse(page)
+
+
+async def wrapped_page_handler(_request: web.Request) -> web.Response:
+    page = Path(__file__).resolve().parent.parent / "static" / "wrapped.html"
+    if not page.exists():
+        return web.Response(status=503, text="wrapped page missing")
+    return web.FileResponse(page)

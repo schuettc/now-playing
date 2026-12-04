@@ -26,6 +26,7 @@ The phases are sequential. The coordinator detects state (does the repo exist on
 | `nowplaying-troubleshoot` | Service won't start, no recognition, wrong track shown, audio device missing. |
 | `nowplaying-diagnose` | Read-only inspection — recent recognitions, capture levels, promotion progress. |
 | `nowplaying-status` | "What's playing right now?" |
+| `nowplaying-wrapped` | "How many minutes of vinyl did I play this year?" / "Show me my Wrapped." Recap of the year, and how to open or install `/wrapped`. |
 
 ## Conventions assumed
 
@@ -44,6 +45,7 @@ Examples:
 - "Get me a discogs token" → `nowplaying-setup-accounts`.
 - "The orchestrator service won't start" → `nowplaying-troubleshoot`.
 - "What's playing right now?" → `nowplaying-status`.
+- "What were my top records this year?" → `nowplaying-wrapped`.
 
 ## Editing skills
 
