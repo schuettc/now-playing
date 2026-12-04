@@ -107,11 +107,11 @@ http://<pi-hostname>.local:8080/wrapped
 
 It's also linked from the top of `/dashboard`. Tap the right side of a slide (or press **Next**) to go on, the left side (or **Back**) to go back; arrow keys work on a laptop.
 
-**What it shows:** minutes of vinyl played, your top record and the five after it with their covers, your top artists, the track you played most, the hours and weekdays you listen, and your longest session and streak. The last slide's **Download PNG** saves the share card as `now-playing-wrapped-<year>.png`.
+**What it shows:** minutes of vinyl played, your top five records with their covers, your top artists, the track you played most, the hours and weekdays you listen, and your longest session and streak. The last slide's **Download PNG** saves the share card as `now-playing-wrapped-<year>.png`.
 
 **Another year:** add `?year=`, for example `/wrapped?year=2025`. It covers the current year by default, in the Pi's time zone.
 
-**How it counts.** Only vinyl plays count; AirPlay and streaming are left out. Plays less than three minutes apart are joined into one listening session, and minutes are the sessions' total length, so the seconds before each track is recognised still count. Nothing leaves the Pi except the picture you choose to save.
+**How it counts.** Only vinyl plays count; AirPlay and streaming are left out. A play that starts within three minutes of the previous one ending joins the same listening session, and minutes are the sessions' total length, so the seconds before each track is recognised still count. Nothing leaves the Pi except the picture you choose to save.
 
 **Getting it on an existing install.** Wrapped needs no setup or keys. Pull the latest code on the Pi and restart the orchestrator:
 
