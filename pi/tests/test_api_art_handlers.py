@@ -451,3 +451,46 @@ def test_art_handler_dedup_skips_second_task_for_same_rid(monkeypatch, tmp_path)
     status = _run(go())
     assert status == 404
     assert len(tasks_scheduled) == 0  # no new task — already in-flight
+
+
+def _get_art(rid: int):
+    async def go():
+        app = web.Application()
+        from nowplaying.api.art import art_handler
+        app.router.add_get("/art/{release_id}", art_handler)
+        async with TestClient(TestServer(app)) as client:
+            resp = await client.get(f"/art/{rid}")
+            return resp.status, await resp.read()
+    return _run(go())
+
+
+def test_art_handler_serves_discogs_cover_when_no_musicbrainz_cover(monkeypatch, tmp_path):
+    """A release in the Discogs collection with no MusicBrainz cover gets the
+    cover the Discogs sync downloaded to data/art/<id>.jpg."""
+    import nowplaying.api._paths as _paths
+    import nowplaying.art_cache as art_cache_mod
+
+    (tmp_path / "musicbrainz").mkdir()
+    (tmp_path / "39153000.jpg").write_bytes(b"discogs-cover")
+    monkeypatch.setattr(_paths, "ART_DIR", tmp_path)
+    monkeypatch.setattr(_paths, "MUSICBRAINZ_ART_DIR", tmp_path / "musicbrainz")
+    from nowplaying.discogs import catalog as _catalog
+    monkeypatch.setattr(_catalog, "rid_to_album", lambda rid: None)
+    monkeypatch.setattr("nowplaying.art_overrides.get", lambda a, b, *, release_id=None: None)
+    art_cache_mod._mb_inflight.clear()
+
+    assert _get_art(39153000) == (200, b"discogs-cover")
+
+
+def test_art_handler_prefers_musicbrainz_cover_over_discogs(monkeypatch, tmp_path):
+    import nowplaying.api._paths as _paths
+
+    (tmp_path / "musicbrainz").mkdir()
+    (tmp_path / "musicbrainz" / "5.jpg").write_bytes(b"mb-cover")
+    (tmp_path / "5.jpg").write_bytes(b"discogs-cover")
+    monkeypatch.setattr(_paths, "ART_DIR", tmp_path)
+    monkeypatch.setattr(_paths, "MUSICBRAINZ_ART_DIR", tmp_path / "musicbrainz")
+    from nowplaying.discogs import catalog as _catalog
+    monkeypatch.setattr(_catalog, "rid_to_album", lambda rid: None)
+
+    assert _get_art(5) == (200, b"mb-cover")
