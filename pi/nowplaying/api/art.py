@@ -7,7 +7,8 @@ from pathlib import Path
 
 from aiohttp import web
 
-from nowplaying.api._paths import MUSICBRAINZ_ART_DIR, log
+from nowplaying.api import _paths
+from nowplaying.api._paths import log
 from nowplaying.net_allowlist import is_allowed_upstream as _is_allowed_upstream
 
 
@@ -52,9 +53,13 @@ async def art_handler(request: web.Request) -> web.StreamResponse:
             await asyncio.to_thread(art_overrides.clear, artist, album, release_id=rid)
 
     cache_headers = {"Cache-Control": "public, max-age=86400"}
-    candidate = MUSICBRAINZ_ART_DIR / f"{release_id}.jpg"
+    candidate = _paths.MUSICBRAINZ_ART_DIR / f"{release_id}.jpg"
     if candidate.exists():
         return web.FileResponse(candidate, headers=cache_headers)
+    # The Discogs sync downloads each collection release's own cover to
+    # data/art/<id>.jpg. Serve it while there is no MusicBrainz cover
+    # (new pressings MusicBrainz doesn't have yet, or MusicBrainz down).
+    discogs_cover = _paths.ART_DIR / f"{release_id}.jpg"
 
     # No cached art yet. If we resolved artist+album above, schedule a
     # background MusicBrainz fetch so the art appears on the next request
@@ -81,6 +86,9 @@ async def art_handler(request: web.Request) -> web.StreamResponse:
 
             asyncio.create_task(_fetch_and_cleanup())
 
+    if discogs_cover.exists():
+        # Short cache: a MusicBrainz cover fetched later replaces it.
+        return web.FileResponse(discogs_cover, headers={"Cache-Control": "public, max-age=3600"})
     raise web.HTTPNotFound()
 
 
