@@ -64,6 +64,11 @@ _STARTUP_PROBE_TIMEOUT_S = 30.0
 # Watchdog poll interval.
 _WATCHDOG_INTERVAL_S = 60.0
 
+# At boot the network can come up after the orchestrator starts: the
+# listener looks for the zone again after this delay, doubling up to the cap.
+_ZONE_RETRY_FIRST_S = 1.0
+_ZONE_RETRY_MAX_S = 30.0
+
 EventHandler = Callable[[dict], Awaitable[None] | None]
 
 
@@ -119,7 +124,8 @@ async def run_listener(
 ) -> None:
     """Subscribe to AVTransport on the named zone and dispatch events to on_event.
 
-    Runs until ``stop`` is set.  Manages subscription renewal (via soco's
+    Runs until ``stop`` is set, waiting first for the zone to answer
+    discovery (at boot the network may not be up yet).  Manages subscription renewal (via soco's
     built-in ``auto_renew``), a dead-listener watchdog, and a startup probe.
     Cleans up the subscription on shutdown.
 
@@ -130,9 +136,9 @@ async def run_listener(
     loop = asyncio.get_running_loop()
 
     log.info("[sonos] discovering zone %r...", zone_name)
-    coord = await loop.run_in_executor(None, find_zone, zone_name)
+    coord = await _wait_for_zone(loop, zone_name, stop)
     if coord is None:
-        raise SystemExit(f"zone {zone_name!r} not found via SSDP discovery")
+        return
     log.info("[sonos] subscribing on %s (%s)", coord.player_name, coord.ip_address)
     if on_coord is not None:
         on_coord(coord)
@@ -185,6 +191,30 @@ async def run_listener(
             except Exception as e:
                 log.warning("[sonos] non-fatal cleanup error during %s: %r", label, e)
         log.info("[sonos] shut down cleanly")
+
+
+async def _wait_for_zone(
+    loop: asyncio.AbstractEventLoop, zone_name: str, stop: asyncio.Event,
+) -> SoCo | None:
+    """Discover the zone, retrying with backoff until it answers. None once
+    ``stop`` is set. Never exits the process: a SystemExit raised in a task
+    makes asyncio cancel every task mid-flight, and on Python 3.13.5 a
+    capture spawn cancelled that way never finishes (CPython gh-119710)."""
+    delay = _ZONE_RETRY_FIRST_S
+    while not stop.is_set():
+        coord = await loop.run_in_executor(None, find_zone, zone_name)
+        if coord is not None:
+            return coord
+        log.warning(
+            "[sonos] zone %r not found via SSDP discovery; retrying in %.0fs",
+            zone_name, delay,
+        )
+        try:
+            await asyncio.wait_for(stop.wait(), timeout=delay)
+        except TimeoutError:
+            pass
+        delay = min(delay * 2, _ZONE_RETRY_MAX_S)
+    return None
 
 
 async def _noop() -> None:
