@@ -62,7 +62,7 @@ def _run_main(run_listener):
     try:
         asyncio.run(asyncio.wait_for(bootstrap.main_async(), timeout=5))
     finally:
-        for p in patches:
+        for p in reversed(patches):
             p.stop()
     return runner
 
@@ -83,7 +83,7 @@ def test_listener_death_exits_non_zero_after_cleanup(zone_env):
         with pytest.raises(SystemExit) as exc:
             asyncio.run(asyncio.wait_for(bootstrap.main_async(), timeout=5))
     finally:
-        for p in patches:
+        for p in reversed(patches):
             p.stop()
     assert exc.value.code == 1
     runner.cleanup.assert_awaited_once()
@@ -136,7 +136,7 @@ def test_sigterm_while_zone_undiscovered_shuts_down(zone_env, tmp_path):
     try:
         asyncio.run(boot())
     finally:
-        for p in patches:
+        for p in reversed(patches):
             p.stop()
     runner.cleanup.assert_awaited_once()
     assert runtime._capture_pid is None
