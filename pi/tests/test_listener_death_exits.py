@@ -4,18 +4,22 @@ systemd (Restart=on-failure) starts it again.
 from __future__ import annotations
 
 import asyncio
+import os
+import signal
 from unittest import mock
 
 import pytest
 
 from nowplaying.orchestrator import bootstrap
+from nowplaying.sonos import listener
+from nowplaying.vinyl import runtime
 
 
 async def _until(stop: asyncio.Event) -> None:
     await stop.wait()
 
 
-def _patched_main(run_listener):
+def _patched_main(run_listener, capture=None):
     """main_async with everything but the shutdown wiring stubbed out."""
     orch = mock.MagicMock()
     orch.on_sonos_event = mock.AsyncMock()
@@ -24,7 +28,7 @@ def _patched_main(run_listener):
     runner = mock.MagicMock()
     runner.cleanup = mock.AsyncMock()
 
-    async def capture(_hb, _cs, stop, **_kw):
+    async def _capture(_hb, _cs, stop, **_kw):
         await stop.wait()
 
     patches = [
@@ -43,7 +47,9 @@ def _patched_main(run_listener):
         mock.patch.object(bootstrap, "find_zone", return_value=mock.MagicMock()),
         mock.patch.object(bootstrap, "emit_initial_state", new=mock.AsyncMock()),
         mock.patch.object(bootstrap, "Orchestrator", return_value=orch),
-        mock.patch.object(bootstrap, "run_capture_supervised", new=capture),
+        mock.patch.object(
+            bootstrap, "run_capture_supervised", new=capture or _capture,
+        ),
         mock.patch.object(bootstrap, "run_listener", new=run_listener),
     ]
     return patches, runner
@@ -90,3 +96,47 @@ def test_requested_stop_exits_cleanly(zone_env):
 
     runner = _run_main(listener)
     runner.cleanup.assert_awaited_once()
+
+
+def test_sigterm_while_zone_undiscovered_shuts_down(zone_env, tmp_path):
+    """The boot the Pi had with no network yet: no zone, capture spawning.
+    The listener keeps looking instead of ending the loop, and SIGTERM
+    stops the service, its capture child included, within seconds."""
+    fake_capture = tmp_path / "capture.py"
+    fake_capture.write_text("import time\ntime.sleep(60)\n")
+    misses = []
+
+    def no_zone(_name):
+        misses.append(1)
+
+    async def sigterm_once_capture_runs():
+        while runtime._capture_pid is None or len(misses) < 3:
+            await asyncio.sleep(0.01)
+        os.kill(os.getpid(), signal.SIGTERM)
+
+    async def boot():
+        sender = asyncio.create_task(sigterm_once_capture_runs())
+        try:
+            await asyncio.wait_for(bootstrap.main_async(), timeout=10)
+        finally:
+            sender.cancel()
+
+    patches, runner = _patched_main(
+        listener.run_listener, capture=runtime.run_capture_supervised,
+    )
+    patches += [
+        mock.patch.object(bootstrap, "find_zone", new=no_zone),
+        mock.patch.object(listener, "find_zone", new=no_zone),
+        mock.patch.object(listener, "_ZONE_RETRY_FIRST_S", 0.01),
+        mock.patch.object(listener, "_ZONE_RETRY_MAX_S", 0.02),
+        mock.patch.object(runtime, "CAPTURE_SCRIPT", fake_capture),
+    ]
+    for p in patches:
+        p.start()
+    try:
+        asyncio.run(boot())
+    finally:
+        for p in patches:
+            p.stop()
+    runner.cleanup.assert_awaited_once()
+    assert runtime._capture_pid is None
