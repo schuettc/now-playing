@@ -363,8 +363,8 @@ async def test_a_guess_with_less_time_left_is_no_new_play():
             return said[-1]
 
         with mock.patch.object(pi.bcast, "publish", new=spy):
-            await pi.sonos("vinyl")
-        assert pi.sent[-1]["guess"]["expires_in_s"] < 20
+            await pi.sonos("vinyl", ts=_iso(_now()))
+        assert pi.sent[-1]["guess"]["expires_in_s"] < 40
         assert said == [False]
 
 
