@@ -64,7 +64,8 @@ def _score_release(row: dict, track_titles: list[str], tokens: list[str]) -> int
 
 
 def _fetch_release_tracks(con, rid: int) -> list[dict]:
-    """Fetch ordered track rows for a release in the search-result shape."""
+    """A release's tracks in the search-result shape, in the order Discogs
+    lists them: by position, 10 comes before 2."""
     return [
         {
             "position": t["position"],
@@ -74,7 +75,7 @@ def _fetch_release_tracks(con, rid: int) -> list[dict]:
             "clean_title": t["clean_title"],
         }
         for t in con.execute(
-            "SELECT position, side, title, duration_seconds, clean_title FROM tracks WHERE release_id = ? ORDER BY position",
+            "SELECT position, side, title, duration_seconds, clean_title FROM tracks WHERE release_id = ? ORDER BY rowid",
             (rid,),
         )
     ]

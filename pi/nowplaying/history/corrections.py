@@ -5,7 +5,8 @@ One row per correction. ``kind`` is ``pick`` (this track is playing),
 (a past play was really this track) or ``remove`` (a past play should not
 be there). ``before`` is the identity shown before it: ``release_id``,
 ``track_position``, ``artist``, ``title`` and ``album``, or None when
-nothing was shown. When that was itself a pick, ``pick`` is its id.
+nothing was shown. When that was itself a pick, ``pick`` is its id. A
+``fix`` or a ``remove`` keeps none: the saved plays say what they were.
 
 Every function blocks on SQLite; callers on the event loop use
 ``asyncio.to_thread``.
@@ -62,6 +63,46 @@ def mark_undone(correction_id: int) -> bool:
         return cur.rowcount == 1
 
 
+def saved_plays(play_ids: list[int]) -> list[dict]:
+    """The ``id``, ``source`` and ``correction_id`` of the plays there are."""
+    with _conn() as conn:
+        return [dict(r) for r in conn.execute(
+            "SELECT id, source, correction_id FROM plays"
+            " WHERE id IN (SELECT value FROM json_each(?))",
+            (json.dumps(play_ids),),
+        )]
+
+
+def fix_plays(play_ids: list[int], identity: dict | None) -> int:
+    """Show the plays as ``identity``, or with None as removed, under one
+    correction. Returns its id. Raises LookupError, with nothing written,
+    when one of the plays doesn't exist."""
+    shown = identity or {}
+    with _conn() as conn:
+        correction_id = conn.execute(
+            "INSERT INTO corrections (kind, at, release_id, track_position)"
+            " VALUES (?, ?, ?, ?)",
+            (
+                "remove" if identity is None else "fix", int(time.time()),
+                shown.get("release_id"), shown.get("track_position"),
+            ),
+        ).lastrowid
+        fixed = conn.execute(
+            "INSERT INTO play_fixes"
+            " (play_id, correction_id, removed, release_id, track_position,"
+            "  artist, title, album)"
+            " SELECT id, ?, ?, ?, ?, ?, ?, ? FROM plays"
+            " WHERE id IN (SELECT value FROM json_each(?))",
+            (
+                correction_id, int(identity is None),
+                *(shown.get(f) for f in IDENTITY_FIELDS), json.dumps(play_ids),
+            ),
+        ).rowcount
+        if fixed != len(set(play_ids)):
+            raise LookupError("a play to fix doesn't exist")
+        return int(correction_id)
+
+
 def restore_plays(correction_id: int) -> int:
     """Show the plays saved under an undone pick as what was shown before it,
     or drop them from every list when nothing was. Returns how many.
@@ -97,6 +138,9 @@ def _standing_before(correction: dict) -> dict | None:
 
 
 def _restore_to(correction_id: int, before: dict | None) -> int:
+    """A fix the user made to one of the plays since still stands, on top of
+    what the play is put back as: the newest row decides, so it is written
+    again."""
     identity = before or {}
     with _conn() as conn:
         cur = conn.execute(
@@ -109,5 +153,17 @@ def _restore_to(correction_id: int, before: dict | None) -> int:
                 *(identity.get(f) for f in IDENTITY_FIELDS),
                 correction_id,
             ),
+        )
+        conn.execute(
+            "INSERT INTO play_fixes"
+            " (play_id, correction_id, removed, release_id, track_position,"
+            "  artist, title, album)"
+            " SELECT f.play_id, f.correction_id, f.removed, f.release_id,"
+            "  f.track_position, f.artist, f.title, f.album"
+            " FROM play_fixes f"
+            " JOIN plays p ON p.id = f.play_id AND p.correction_id = ?"
+            " JOIN corrections c ON c.id = f.correction_id AND c.undone_at IS NULL"
+            " GROUP BY f.play_id, f.correction_id ORDER BY MIN(f.id)",
+            (correction_id,),
         )
         return cur.rowcount
