@@ -53,9 +53,11 @@ def _still_shows(state, before: Before) -> bool:
 
 
 def _payload_of(state, before: Before) -> dict:
-    """What was on screen, or the identifying screen when nothing was."""
+    """What was on screen, also a record whose track wasn't known, or the
+    identifying screen when nothing was."""
     payload = {**(before.shown or {}), "ts": _now_iso()}
-    if not payload.get("title") or payload.get("source") != "vinyl":
+    named = payload.get("title") or payload.get("release_id")
+    if not named or payload.get("source") != "vinyl":
         return {
             "ts": payload["ts"], "state": "PLAYING", "source": "vinyl",
             "title": None, "match_method": "unmatched",

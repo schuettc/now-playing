@@ -139,6 +139,21 @@ async def test_undoing_a_record_and_a_refusal():
         assert _screen(pi) == before
 
 
+async def test_undo_goes_back_to_a_record_whose_track_is_not_known():
+    with _pi() as pi:
+        await pi.shazam("9", rid=OTHER_RID)
+        start = _screen(pi)
+        first = await pi.record()
+        before = _screen(pi)
+        assert (before["album"], before["title"]) == ("Factory Showroom", None)
+        await pi.pick("A4")
+        await pi.undo()
+        assert _screen(pi) == before
+        assert pi.state.pick.correction_id == first
+        await pi.undo()
+        assert _screen(pi) == start
+
+
 async def test_a_record_can_be_undone_after_its_track_was_found():
     with _pi() as pi:
         cid = await pi.record()
