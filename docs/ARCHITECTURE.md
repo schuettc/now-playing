@@ -330,19 +330,25 @@ What the user says from a screen. A refusal is `{"ok": false, "reason": "<word>"
 | `POST /api/playing` | `{"release_id", "track_position"}`: this track | `{"ok": true, "correction_id"}` |
 | | `{"release_id"}`: this record; find the track. The title on screen stays when the record has it. | the same |
 | | `{"not": {"release_id", "track_position"}}`: not that guess, for five minutes | the same |
-| `POST /api/undo` | `{}`: the latest correction of the song that is playing, or `{"correction_id"}` | `{"ok": true, "correction_id"}` |
+| `POST /api/plays/fix` | `{"play_ids", "release_id", "track_position"}`: those past plays were this track | `{"ok": true, "correction_id"}` |
+| | `{"play_ids", "remove": true}`: they should not be there | the same |
+| `POST /api/undo` | `{}`: the latest correction of the song that is playing, or `{"correction_id"}`: that one, also of a past play | `{"ok": true, "correction_id"}` |
 | `POST /api/forget` | `{"release_id", "track_position"}`: delete every fingerprint learned for the track | `{"ok": true, "forgotten"}` |
 
 | Status | Reasons |
 |---|---|
 | 400 | `bad-request` |
-| 404 | `unknown-record`, `unknown-track`, `unknown-correction` |
-| 409 | `not-a-record` (the turntable isn't what is playing), `already-undone`, `nothing-to-undo` |
+| 404 | `unknown-record`, `unknown-track`, `unknown-play`, `unknown-correction` |
+| 409 | `not-a-record` (the turntable isn't what is playing, or a past play isn't from a record), `already-undone`, `nothing-to-undo` |
 | 503 | `not-ready` |
 
-Corrections and undos are handled one at a time (`State.correcting`). What was there before a correction is taken once, for its row in `corrections` and for `undo_stack`.
+What is said about the song playing, and every undo, is handled one at a time (`State.correcting`). What was there before a correction is taken once, for its row in `corrections` and for `undo_stack`.
 
 Undo marks the correction undone, puts back the earlier pick or none, deletes the fingerprints learned from it, restores the plays saved under it, and shows what was there before if that song still plays. Nothing on its way to being saved under an undone pick gets in afterwards.
+
+A fix of past plays is one correction for all of them, written together or not at all, with the names a pick of that track shows. It also deletes the fingerprints learned from the picks those plays were saved under; undoing the fix doesn't bring them back. A fix stands when the pick under it is undone later.
+
+`GET /api/release/<id>/tracklist` and the search answer with the tracks that can be picked, in the order Discogs lists them. A suite's own title is not one of them, but the search still finds its record by it.
 
 ## Missing lengths — `pi/nowplaying/discogs/lengths.py`
 
@@ -359,8 +365,23 @@ SQLite-backed play log. Coalesces same-track heartbeats into one row.
 | Album session gap | `history/db.py` — `ALBUM_SESSION_GAP_S` | `30 min`. Gap >30m between same-release rows starts a new session. |
 | Corrections beside the plays | `history/corrections.py` | `corrections` holds one row per correction: what it said, what was shown before, when it was undone. `plays.correction_id` is the pick a play was saved under; a play never joins a row saved under another. |
 | Fixed plays | `history/db.py` — the view `plays_fixed` | A saved play is never edited. `play_fixes` holds what it is to be shown as, or that it is removed; the newest one whose correction isn't undone counts. Every list and count reads `plays_fixed WHERE removed = 0`. |
+| Songs | `history/lines.py` — `song_lines`, `JOIN_S` | Plays of one source that follow each other join into one line when they name the same record, position and title, are both removed or both not, and start less than 15 minutes after the one before ended. |
 | Learned under a pick | `vinyl/fingerprint.py` — `fp_refs.correction_id` | The pick a fingerprint was learned from; `forget_correction` deletes exactly those. |
 | Method upgrade | `history/db.py` — `_apply_coalesce_update` | `_CONFIRMED_METHODS = (shazam, sonos-*, user-*)` always overwrite predicted/unmatched in the UPDATE. Predicted entries become Shazam-confirmed when Shazam catches up. |
+
+`GET /api/plays?source=records|all&before=<next>&limit=<1..200>` lists the songs, newest first: `{"ok": true, "lines": [...], "next"}`. `next` is the `before` of the following page, null at the end; it says where the last line began, so a line is never split between pages and a play added meanwhile moves none.
+
+| Field of a line | What it is |
+|---|---|
+| `play_ids` | The saved plays it stands for, oldest first: what `POST /api/plays/fix` takes. |
+| `release_id`, `track_position`, `artist`, `title`, `album` | As they stand now. A removed song keeps its saved names. |
+| `source`, `started_at`, `ended_at` | From its first and last play. |
+| `can_fix` | The source is `vinyl`. |
+| `removed` | The song was removed. |
+| `was`, `partly_was` | The title it was changed from: `was` when every play was, `partly_was` when only some were. Several are all named, in the order they were played: "Kettle and Doorbell". |
+| `fix_id` | The newest correction of it that `POST /api/undo` can take back. |
+
+`pi/nowplaying/static/dashboard.html` shows them at `/dashboard`: one plain page, no build step, no library.
 
 ## Rate limit — `pi/nowplaying/vinyl/ratelimit.py`
 
@@ -491,8 +512,8 @@ search-and-pick logic lives in `features/identify/`.
 | `pi/nowplaying/orchestrator/` | Orchestrator state machine (`State`, heartbeat / Sonos / prediction / publish mixins) |
 | `pi/nowplaying/vinyl/levels.py` | `SILENCE_DB` / `MUSIC_DB` audio-level thresholds |
 | `pi/nowplaying/api/` | aiohttp app + WebSocket broadcaster |
-| `pi/nowplaying/control/` | `/api/playing`, `/api/undo`, `/api/forget`, `/api/collection/search`, `/api/release/<id>/tracklist` |
-| `pi/nowplaying/history/` | SQLite play log and the corrections to it |
+| `pi/nowplaying/control/` | `/api/playing`, `/api/plays/fix`, `/api/undo`, `/api/forget`, `/api/collection/search`, `/api/release/<id>/tracklist` |
+| `pi/nowplaying/history/` | SQLite play log, the corrections to it, and the songs and counts read from it |
 | `pi/nowplaying/discogs/lengths.py` | Missing track lengths from MusicBrainz |
 | `pi/nowplaying/discogs/catalog.py` | Local Discogs collection queries + disambiguation scoring |
 | `pi/nowplaying/catalog/__init__.py` | Dispatcher: routes `release_id` vs `mbid` to Discogs or discovered store |

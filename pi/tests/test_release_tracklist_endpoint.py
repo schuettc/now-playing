@@ -53,6 +53,7 @@ def _in_memory_db(releases: list[int], tracks: list[tuple]):
         "  title TEXT,"
         "  duration_seconds INTEGER,"
         "  clean_title TEXT,"
+        "  is_suite_parent INTEGER NOT NULL DEFAULT 0,"
         "  PRIMARY KEY (release_id, position)"
         ")"
     )

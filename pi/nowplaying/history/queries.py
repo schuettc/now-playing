@@ -345,13 +345,13 @@ def recent(limit: int = 50, since: int | None = None) -> list[dict]:
             if since is not None:
                 rows = conn.execute(
                     "SELECT * FROM plays_fixed WHERE removed = 0 AND started_at >= ?"
-                    " ORDER BY started_at DESC LIMIT ?",
+                    " ORDER BY started_at DESC, id DESC LIMIT ?",
                     (since, limit),
                 ).fetchall()
             else:
                 rows = conn.execute(
                     "SELECT * FROM plays_fixed WHERE removed = 0"
-                    " ORDER BY started_at DESC LIMIT ?",
+                    " ORDER BY started_at DESC, id DESC LIMIT ?",
                     (limit,),
                 ).fetchall()
             return [dict(r) for r in rows]

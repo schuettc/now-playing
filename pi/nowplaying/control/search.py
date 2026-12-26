@@ -64,7 +64,9 @@ def _score_release(row: dict, track_titles: list[str], tokens: list[str]) -> int
 
 
 def _fetch_release_tracks(con, rid: int) -> list[dict]:
-    """Fetch ordered track rows for a release in the search-result shape."""
+    """The tracks of a release that can be picked, in the search-result shape
+    and the order Discogs lists them: by position, 10 comes before 2. A
+    suite's own title is not one of them, as in ``get_release``."""
     return [
         {
             "position": t["position"],
@@ -74,14 +76,18 @@ def _fetch_release_tracks(con, rid: int) -> list[dict]:
             "clean_title": t["clean_title"],
         }
         for t in con.execute(
-            "SELECT position, side, title, duration_seconds, clean_title FROM tracks WHERE release_id = ? ORDER BY position",
+            "SELECT position, side, title, duration_seconds, clean_title FROM tracks"
+            " WHERE release_id = ? AND is_suite_parent = 0 ORDER BY rowid",
             (rid,),
         )
     ]
 
 
-def _build_search_item(r, tracks: list[dict], tokens_lc: list[str]) -> dict:
-    """Assemble a single scored search-result item from a releases row + its tracks."""
+def _build_search_item(
+    r, tracks: list[dict], titles: list[str], tokens_lc: list[str],
+) -> dict:
+    """Assemble a single search-result item from a releases row + its tracks,
+    scored on every title on the release, a suite's own too."""
     item = {
         "release_id": r["id"],
         "artist": r["artist"],
@@ -91,7 +97,7 @@ def _build_search_item(r, tracks: list[dict], tokens_lc: list[str]) -> dict:
         "catno": r["catno"],
         "tracks": tracks,
     }
-    item["_score"] = _score_release(item, [t["title"] for t in tracks], tokens_lc)
+    item["_score"] = _score_release(item, titles, tokens_lc)
     return item
 
 
@@ -103,7 +109,10 @@ def _collect_search_items(tokens: list[str], tokens_lc: list[str]) -> list[dict]
         rows = con.execute(sql, binds).fetchall()
         for r in rows:
             tracks = _fetch_release_tracks(con, r["id"])
-            items.append(_build_search_item(r, tracks, tokens_lc))
+            titles = [t["title"] for t in con.execute(
+                "SELECT title FROM tracks WHERE release_id = ?", (r["id"],),
+            )]
+            items.append(_build_search_item(r, tracks, titles, tokens_lc))
     return items
 
 

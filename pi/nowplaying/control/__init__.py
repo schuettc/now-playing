@@ -1,6 +1,7 @@
 """Control endpoints: what the user says from a screen.
 
 POST /api/playing   {release_id, track_position} | {release_id} | {not: {...}}
+POST /api/plays/fix {play_ids, release_id, track_position} | {play_ids, remove: true}
 POST /api/undo      {} | {correction_id}
 POST /api/forget    {release_id, track_position}
 GET  /api/collection/search?q=...
@@ -16,6 +17,7 @@ from nowplaying.discogs import catalog as discogs_catalog
 
 from nowplaying.control.forget import forget
 from nowplaying.control.playing import say_playing
+from nowplaying.control.plays import fix_plays
 from nowplaying.control.search import (
     _build_artist_groups,
     _build_rerank_ctx,
@@ -36,6 +38,7 @@ from nowplaying.control.undo import undo
 
 __all__ = [
     "discogs_catalog",
+    "fix_plays",
     "forget",
     "register",
     "say_playing",
@@ -59,6 +62,7 @@ __all__ = [
 
 def register(app: web.Application) -> None:
     app.router.add_post("/api/playing", say_playing)
+    app.router.add_post("/api/plays/fix", fix_plays)
     app.router.add_post("/api/undo", undo)
     app.router.add_post("/api/forget", forget)
     app.router.add_get("/api/collection/search", search_collection)

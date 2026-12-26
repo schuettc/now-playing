@@ -17,14 +17,21 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/). Versioni
 - Missing track lengths are looked up on MusicBrainz, and used only from an edition whose other lengths agree.
 - Tracks are listed in playing order: 2 comes before 10.
 
+### Past plays
+
+- The dashboard lists songs instead of saved plays: the same track saved several times in a row is one line. It opens on what was played from records, and **Show earlier plays** goes back as far as the Pi has saved.
+- **Change** gives a past song from a record its right track, **Remove** takes it out, and **Undo** takes either back. Top albums, activity, play counts and Wrapped follow. The saved plays stay as they are.
+
 ### API
 
+- `GET /api/plays` lists past plays as songs, and `POST /api/plays/fix` changes or removes one. `POST /api/undo` with its `correction_id` takes that back.
 - `POST /api/playing`, `/api/undo` and `/api/forget` replace the seven earlier correction endpoints. A refusal says why in one word.
 - `/ws` and `GET /api/now-playing` add `certainty`, `pick`, `last_recognized_at` and `out_of_date`, and drop a guess that was refused or has run out. `pi/nowplaying/api/feed.schema.json` describes the payload.
 
 ### Fixed
 
 - A fingerprint match no longer replaces a pick, and a pick made while a match was being published is no longer covered by it.
+- The tracklists behind the pickers and the search are in playing order too.
 - The tracklist no longer keeps a tapped row lit after another track was picked.
 
 ---

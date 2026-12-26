@@ -28,7 +28,9 @@
     color: var(--fg);
     -webkit-font-smoothing: antialiased;
     line-height: 1.4;
+    overflow-anchor: none; /* holdStill does this */
   }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
   header {
     padding: 20px 24px;
     border-bottom: 1px solid var(--line);
@@ -61,6 +63,12 @@
     font-weight: 600;
     margin: 0 0 14px;
   }
+  h2.with {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
   .empty {
     color: var(--muted);
     font-size: 13px;
@@ -85,7 +93,7 @@
     flex-direction: column;
     gap: 8px;
   }
-  .album .art {
+  .album .art, .recs .art {
     width: 100%;
     aspect-ratio: 1 / 1;
     background: var(--heat-0);
@@ -97,7 +105,7 @@
     color: var(--muted);
     font-size: 11px;
   }
-  .album .art img {
+  .album .art img, .recs .art img {
     width: 100%;
     height: 100%;
     object-fit: cover;
@@ -140,15 +148,18 @@
   }
   .recent .row {
     display: grid;
-    grid-template-columns: 140px 1fr 1fr;
+    grid-template-columns: 120px minmax(0, 1.25fr) minmax(0, 1fr) 168px;
     gap: 12px;
-    padding: 10px 14px;
+    padding: 3px 14px;
+    min-height: 40px;
     font-size: 13px;
     border-bottom: 1px solid var(--line);
-    align-items: baseline;
+    align-items: center;
   }
   .recent .row:last-child { border-bottom: none; }
   .recent .row.head {
+    min-height: 0;
+    padding: 10px 14px;
     background: rgba(255,255,255,0.02);
     color: var(--muted);
     font-size: 11px;
@@ -156,6 +167,7 @@
     text-transform: uppercase;
   }
   .recent .ts { color: var(--muted); font-variant-numeric: tabular-nums; }
+  .recent .track { overflow-wrap: anywhere; }
   .recent .track .artist { color: var(--muted); }
   .recent .album {
     color: var(--muted);
@@ -164,6 +176,153 @@
     white-space: nowrap;
     padding: 0; border: none; background: none;
     display: block;
+  }
+  .recent .note {
+    display: block;
+    color: var(--muted);
+    font-size: 12px;
+    margin-top: 1px;
+  }
+  .recent .note.bad { color: var(--danger); }
+  .recent .gone .track > span:not(.note), .recent .gone .album {
+    text-decoration: line-through;
+    color: var(--muted);
+  }
+  .act { display: flex; gap: 6px; justify-content: flex-end; }
+  .seg button, .act button, .edit button {
+    font: inherit;
+    color: var(--fg);
+    background: none;
+    border: 0;
+    cursor: pointer;
+  }
+  .act button {
+    font-size: 13px;
+    padding: 5px 0;
+    width: 78px;
+    text-align: center;
+    border-radius: 8px;
+    border: 1px solid #2c2c35;
+    white-space: nowrap;
+  }
+  .act button:hover { background: #1b1b22; }
+  .act .quiet { color: var(--muted); }
+  .seg {
+    display: inline-flex;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    overflow: hidden;
+    letter-spacing: 0;
+    text-transform: none;
+  }
+  .seg button {
+    font-size: 13px;
+    font-weight: 500;
+    padding: 6px 14px;
+    color: var(--muted);
+  }
+  .seg button[aria-pressed="true"] { background: #23232b; color: var(--fg); }
+  .seg button:disabled { cursor: default; opacity: 0.5; }
+  .more {
+    display: block;
+    margin: 14px auto 0;
+    font: inherit;
+    font-size: 13px;
+    color: var(--fg);
+    background: none;
+    border: 1px solid #2c2c35;
+    border-radius: 8px;
+    padding: 9px 18px;
+    cursor: pointer;
+  }
+  .more[hidden] { display: none; }
+
+  /* Changing a play */
+  .recent .row.open {
+    background: rgba(110,138,255,0.09);
+    border-bottom-color: transparent;
+  }
+  .edit {
+    background: rgba(110,138,255,0.09);
+    border-bottom: 1px solid var(--line);
+    padding: 6px 14px 18px;
+  }
+  .edit:last-child { border-bottom: none; }
+  .edit .bar {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: 14px;
+    flex-wrap: wrap;
+  }
+  .edit .bar .seg { border-color: #34343f; }
+  .edit .cancel {
+    margin-left: auto;
+    font-size: 13px;
+    padding: 6px 16px;
+    border: 1px solid #3a3a46;
+    border-radius: 8px;
+  }
+  .edit input {
+    flex: 1;
+    min-width: 200px;
+    font: inherit;
+    font-size: 14px;
+    color: var(--fg);
+    background: #15151b;
+    border: 1px solid #34343f;
+    border-radius: 8px;
+    padding: 9px 12px;
+  }
+  .edit input:focus-visible { outline: none; border-color: var(--accent); }
+  .edit .lbl { font-size: 12px; color: var(--muted); margin: 0 0 10px; }
+  .tracks { columns: 3; column-gap: 8px; }
+  .tracks button {
+    display: flex;
+    width: 100%;
+    gap: 10px;
+    text-align: left;
+    font-size: 13px;
+    padding: 7px 10px;
+    border-radius: 7px;
+    break-inside: avoid;
+    line-height: 1.35;
+  }
+  .tracks button:hover { background: #1f2230; }
+  .tracks b {
+    color: var(--muted);
+    font-weight: 500;
+    min-width: 22px;
+    font-variant-numeric: tabular-nums;
+  }
+  .tracks span { min-width: 0; overflow-wrap: anywhere; }
+  .tracks .cur { background: #262a3a; }
+  .tracks .cur i {
+    font-style: normal;
+    color: #b9b9c3;
+    margin-left: auto;
+    white-space: nowrap;
+  }
+  .recs { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px; }
+  .recs button { text-align: left; min-width: 0; padding: 0; }
+  .recs b, .recs small {
+    display: block;
+    font-size: 12.5px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .recs b { margin-top: 7px; font-weight: 600; }
+  .recs small { color: var(--muted); }
+
+  @media (max-width: 640px) {
+    h2.with { flex-wrap: wrap; }
+    .recent .row { grid-template-columns: minmax(0, 1fr) auto; }
+    .recent .row.head { display: none; }
+    .recent .row .ts, .recent .row .album { grid-column: 1; }
+    .recent .row .act { grid-column: 2; grid-row: 1 / span 3; }
+    .tracks { columns: 1; }
+    .recs { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   }
 
   /* Heatmap */
@@ -231,8 +390,14 @@
     </div>
   </section>
   <section>
-    <h2>Recent plays</h2>
+    <h2 class="with">Recent plays
+      <div class="seg">
+        <button type="button" id="records" aria-pressed="true">Records</button>
+        <button type="button" id="everything" aria-pressed="false">Everything</button>
+      </div>
+    </h2>
     <div id="recent" class="recent"></div>
+    <button type="button" id="more" class="more" hidden>Show earlier plays</button>
   </section>
 </main>
 <script>
@@ -241,6 +406,11 @@ const statusEl = document.getElementById('status');
 const albumsEl = document.getElementById('albums');
 const recentEl = document.getElementById('recent');
 const heatmapEl = document.getElementById('heatmap');
+const moreEl = document.getElementById('more');
+const sourceEls = {
+  records: document.getElementById('records'),
+  all: document.getElementById('everything'),
+};
 
 function el(tag, props = {}, ...children) {
   const node = document.createElement(tag);
@@ -256,6 +426,10 @@ function el(tag, props = {}, ...children) {
   }
   return node;
 }
+
+/** A click handler that lets the second click of a double click go: by then
+ *  another button can be under the pointer. */
+const once = (act) => (e) => { if (e.detail <= 1) act(); };
 
 function fmtRelative(unixSec) {
   if (!unixSec) return '';
@@ -283,12 +457,12 @@ function fmtTime(unixSec) {
   });
 }
 
-function renderAlbum(a) {
-  const card = el('div', { class: 'album' });
+/** A record's cover, or "no art". */
+function cover(releaseId) {
   const art = el('div', { class: 'art' });
-  if (a.release_id) {
+  if (releaseId) {
     const img = el('img', {
-      src: `/art/${encodeURIComponent(a.release_id)}`,
+      src: `/art/${encodeURIComponent(releaseId)}`,
       alt: '',
       loading: 'lazy',
     });
@@ -300,7 +474,12 @@ function renderAlbum(a) {
   } else {
     art.textContent = 'no art';
   }
-  card.appendChild(art);
+  return art;
+}
+
+function renderAlbum(a) {
+  const card = el('div', { class: 'album' });
+  card.appendChild(cover(a.release_id));
   card.appendChild(el('div', { class: 'title', title: a.album || '', text: a.album || '—' }));
   card.appendChild(el('div', { class: 'artist', title: a.artist || '', text: a.artist || '' }));
   const stats = el('div', { class: 'stats' });
@@ -310,33 +489,380 @@ function renderAlbum(a) {
   return card;
 }
 
-function renderRecent(plays) {
-  recentEl.replaceChildren();
-  if (!plays.length) {
-    recentEl.appendChild(el('div', { class: 'empty', text: 'No plays yet.' }));
+/** GET, or with a body POST. Throws what the server refused, or that it
+ *  couldn't be reached. */
+async function ask(path, body) {
+  const sent = body && {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  };
+  const resp = await fetch(path, { ...sent, signal: AbortSignal.timeout(15000) });
+  if (!resp.ok) {
+    const said = await resp.json().catch(() => ({}));
+    throw Object.assign(new Error(`HTTP ${resp.status}`), { status: resp.status, reason: said.reason });
+  }
+  return resp.json();
+}
+
+/* ── Recent plays ──────────────────────────────────────────────────────
+   A line is a song, saved as one play or several. A play's id finds its line
+   again after a reload, whatever has joined it since. */
+
+const PAGE = 50;
+let source = 'records';
+let lines = [];
+let wanted = PAGE;   // how many lines to show
+let earlier = false; // Show earlier plays was pressed
+let oldest = null;   // when the last line it showed began: a reload goes back as far
+let open = null;     // the Change that is open
+const refused = new Map(); // a play's id -> what its line says went wrong
+const saving = new Set();
+const shown = new Map();   // a line's first play -> { is, node }
+
+const headEl = el('div', { class: 'row head' },
+  el('div', { text: 'When' }), el('div', { text: 'Track' }),
+  el('div', { text: 'Album' }), el('div'),
+);
+const emptyEl = el('div', { class: 'empty', text: 'No plays yet.' });
+
+const lineOf = (id) => lines.find((l) => l.play_ids.includes(id));
+const holds = (some, id) => some.some((l) => l.play_ids.includes(id));
+const rowOf = (id) => shown.get(lineOf(id)?.play_ids[0])?.node;
+
+function noteOf(line) {
+  if (line.removed) return 'Removed';
+  if (line.was) return `Was ${line.was}`;
+  if (line.partly_was) return `Part of it was ${line.partly_was}`;
+  return null;
+}
+
+function renderLine(line, isOpen, problem) {
+  const id = line.play_ids[0];
+  const note = noteOf(line);
+  const track = el('div', { class: 'track' },
+    el('span', { text: line.title || '—' }),
+    line.artist && el('span', { class: 'artist', text: ' · ' + line.artist }),
+    note && el('span', { class: 'note', text: note }),
+    problem && el('span', { class: 'note bad', role: 'alert', text: problem }),
+  );
+  const act = el('div', { class: 'act' });
+  if (line.can_fix && !isOpen) {
+    if (!line.removed) {
+      act.appendChild(el('button', { type: 'button', text: 'Change', onclick: once(() => openChange(id)) }));
+    }
+    act.appendChild(line.fix_id
+      ? el('button', { type: 'button', text: 'Undo', onclick: once(() => undo(id)) })
+      : el('button', { type: 'button', class: 'quiet', text: 'Remove', onclick: once(() => fix(id, { remove: true })) }));
+  }
+  return el('div', {
+    class: 'row' + (isOpen ? ' open' : '') + (line.removed ? ' gone' : ''), 'data-play': id,
+  },
+    el('div', { class: 'ts', text: fmtTime(line.started_at) }),
+    track,
+    el('div', { class: 'album', title: line.album || '', text: line.album || '' }),
+    act,
+  );
+}
+
+/** Note where a row is on the screen, and return what puts it back there
+ *  once the page has changed: the row of the play given, else the first
+ *  thing on the screen. */
+function holdStill(id) {
+  const top = (node) => node.getBoundingClientRect().top;
+  const onScreen = (node) => node?.offsetHeight && top(node) >= 0 && top(node) < innerHeight;
+  let node = rowOf(id);
+  if (!onScreen(node)) {
+    node = [...document.querySelectorAll('h2, .recent .row')].find(onScreen) || open?.panel;
+  }
+  if (!node?.isConnected) return () => {};
+  const before = top(node);
+  const play = Number(node.dataset.play);
+  return () => {
+    const now = node.isConnected ? node : rowOf(play);
+    if (now) scrollBy(0, top(now) - before);
+  };
+}
+
+/** Put the nodes in the list, leaving those already there in place, so what
+ *  is being typed or is in focus stays. */
+function place(nodes) {
+  for (const node of [...recentEl.childNodes]) {
+    if (!nodes.includes(node)) node.remove();
+  }
+  let at = recentEl.firstChild;
+  for (const node of nodes) {
+    if (node === at) at = at.nextSibling;
+    else recentEl.insertBefore(node, at);
+  }
+}
+
+function focusLine(id, name) {
+  const buttons = [...(rowOf(id)?.querySelectorAll('.act button') ?? [])];
+  (buttons.find((b) => b.textContent === name) ?? buttons[0])?.focus({ preventScroll: true });
+}
+
+function renderLines(stay) {
+  const release = holdStill(stay);
+  const at = document.activeElement;
+  const box = at.closest('.edit, .row');
+  const nodes = [];
+  if (open && !lineOf(open.id)) open = null;
+  const old = new Map(shown);
+  shown.clear();
+  for (const line of lines) {
+    const id = line.play_ids[0];
+    const isOpen = open !== null && line.play_ids.includes(open.id);
+    const problem = line.play_ids.map((p) => refused.get(p)).find(Boolean);
+    const is = JSON.stringify([line, isOpen, problem, fmtTime(line.started_at)]);
+    const had = old.get(id);
+    const node = had?.is === is ? had.node : renderLine(line, isOpen, problem);
+    shown.set(id, { is, node });
+    nodes.push(node);
+    if (isOpen) nodes.push(open.panel);
+  }
+  place(nodes.length ? [headEl, ...nodes] : [emptyEl]);
+  if (box?.dataset.play && !at.isConnected) {
+    focusLine(Number(box.dataset.play), box === at.closest('.edit') ? 'Change' : at.textContent);
+  }
+  release();
+}
+
+/** The lines to show, back to the one with the play given: that song may
+ *  have joined an earlier one since, so it is looked for a day further back. */
+async function fetchLines(id) {
+  const backTo = oldest ?? Infinity;
+  const lookTo = id === undefined ? Infinity : lineOf(id).started_at - 86400;
+  const got = [];
+  let next = null;
+  do {
+    const left = wanted - got.length;
+    const from = next ? `&before=${encodeURIComponent(next)}` : '';
+    const page = await ask(`/api/plays?source=${source}&limit=${left > 0 ? Math.min(left, 200) : 10}${from}`);
+    got.push(...page.lines);
+    next = page.next;
+  } while (next && (
+    got.length < wanted || got.at(-1).started_at > backTo
+    || (got.at(-1).started_at > lookTo && !holds(got, id))
+  ));
+  return { lines: got, next };
+}
+
+function showSource(name) {
+  if (name === source) return;
+  source = name;
+  wanted = PAGE;
+  earlier = false;
+  oldest = null;
+  open = null;
+  for (const [key, button] of Object.entries(sourceEls)) {
+    button.setAttribute('aria-pressed', String(key === name));
+  }
+  renderLines();
+  loadAll();
+}
+
+function showEarlier() {
+  wanted = lines.length + PAGE;
+  earlier = true;
+  oldest = null;
+  loadAll();
+}
+
+/* ── Fixing a play ─────────────────────────────────────────────────── */
+
+function forgetProblem(id) {
+  for (const play of lineOf(id)?.play_ids ?? []) refused.delete(play);
+}
+
+/** Send what the user said about a line, then show how things are now. */
+async function save(id, send) {
+  if (saving.has(id)) return;
+  saving.add(id);
+  const line = lineOf(id);
+  const c = open?.id === id ? open : null;
+  const at = c?.panel.contains(document.activeElement) ? document.activeElement : null;
+  if (c) c.panel.inert = true; // until the song shows, or it is refused
+  let problem = null;
+  try {
+    await send(line);
+    if (c && open === c) open = null;
+  } catch (e) {
+    problem = e.reason === 'unknown-play'
+      ? 'That play is no longer there. Reload the page.'
+      : "Couldn't save that. Try again.";
+  }
+  forgetProblem(id);
+  if (problem) {
+    refused.set(id, problem);
+    renderLines(id);
+    if (c) c.panel.inert = false;
+    if (document.activeElement === document.body) at?.focus({ preventScroll: true });
+    saving.delete(id);
+    await loadAll(id);
     return;
   }
-  recentEl.appendChild(
-    el('div', { class: 'row head' },
-      el('div', { text: 'When' }),
-      el('div', { text: 'Track' }),
-      el('div', { text: 'Album' }),
-    )
-  );
-  for (const p of plays) {
-    const track = el('div', { class: 'track' });
-    track.appendChild(document.createTextNode(p.title || '—'));
-    if (p.artist) {
-      track.appendChild(el('span', { class: 'artist', text: ' · ' + p.artist }));
-    }
-    recentEl.appendChild(
-      el('div', { class: 'row' },
-        el('div', { class: 'ts', text: fmtTime(p.started_at) }),
-        track,
-        el('div', { class: 'album', title: p.album || '', text: p.album || '' }),
-      )
-    );
+  await loadAll(id);
+  renderLines(id);
+  if (at && !open && document.activeElement === document.body) focusLine(id, 'Change');
+  saving.delete(id);
+}
+
+const fix = (id, what) => save(id, (line) =>
+  ask('/api/plays/fix', { play_ids: line.play_ids, ...what }));
+
+const undo = (id) => save(id, async (line) => {
+  try {
+    await ask('/api/undo', { correction_id: line.fix_id });
+  } catch (e) {
+    if (e.reason !== 'already-undone') throw e;
   }
+});
+
+function openChange(id) {
+  const line = lineOf(id);
+  forgetProblem(id);
+  const c = open = { id, own: line.release_id, record: null, asked: 0, fresh: true };
+  if (line.release_id) {
+    c.record = { release_id: line.release_id, album: line.album, artist: line.artist };
+  }
+  c.pick = el('button', { type: 'button', text: 'Pick the track', onclick: () => showTracks(c) });
+  c.other = el('button', { type: 'button', text: 'Different record', onclick: () => showRecords(c) });
+  c.search = el('input', {
+    type: 'text', placeholder: 'Search your records', 'aria-label': 'Search your records',
+    autocomplete: 'off', spellcheck: 'false', oninput: () => findRecords(c),
+  });
+  c.tracks = el('div');
+  c.found = el('div');
+  c.records = el('div', {}, el('div', { class: 'bar' }, c.search), c.found);
+  c.panel = el('div', { class: 'edit', 'data-play': id },
+    el('div', { class: 'bar' },
+      el('div', { class: 'seg' }, c.pick, c.other),
+      el('button', { type: 'button', class: 'cancel', text: 'Cancel', onclick: closeChange }),
+    ),
+    c.tracks, c.records,
+  );
+  showSide(c, c.record ? 'tracks' : 'records');
+  renderLines(id);
+  if (c.record) showTracks(c);
+  else showRecords(c);
+}
+
+function closeChange() {
+  if (!open || open.panel.inert) return;
+  const { id } = open;
+  open = null;
+  forgetProblem(id);
+  renderLines(id);
+  if (document.activeElement === document.body) focusLine(id, 'Change');
+}
+
+function showSide(c, side) {
+  c.tracks.hidden = side !== 'tracks';
+  c.records.hidden = side !== 'records';
+  c.pick.disabled = !c.record;
+  c.pick.setAttribute('aria-pressed', String(side === 'tracks'));
+  c.other.setAttribute('aria-pressed', String(side === 'records'));
+}
+
+/** Bring a Change that opened below the edge of the screen into view. */
+function reveal(c) {
+  if (!c.fresh || c !== open) return;
+  c.fresh = false;
+  const below = c.panel.getBoundingClientRect().bottom + 16 - innerHeight;
+  const room = rowOf(c.id).getBoundingClientRect().top - 16;
+  if (below > 0 && room > 0) scrollBy(0, Math.min(below, room));
+}
+
+async function showTracks(c) {
+  showSide(c, 'tracks');
+  c.pick.focus();
+  const { record } = c;
+  if (c.tracksOf === record) return;
+  c.tracksOf = record;
+  c.tracks.replaceChildren();
+  let nodes;
+  try {
+    const { tracks } = await ask(`/api/release/${encodeURIComponent(record.release_id)}/tracklist`);
+    const line = lineOf(c.id);
+    nodes = [el('div', { class: 'tracks' }, ...tracks.filter((t) => t.position).map((t) => {
+      const saved = line?.release_id === record.release_id && line.track_position === t.position
+        && [t.clean_title, t.title].includes(line.title);
+      return el('button', {
+        type: 'button', class: saved ? 'cur' : null,
+        onclick: once(() => (saved ? closeChange() : fix(c.id, {
+          release_id: record.release_id, track_position: t.position,
+        }))),
+      },
+        el('b', { text: t.position }),
+        el('span', { text: t.clean_title || t.title || '—' }),
+        saved && el('i', { text: 'as saved' }),
+      );
+    }))];
+    if (record.release_id !== c.own) {
+      nodes.unshift(el('p', { class: 'lbl', text: `${record.album} · ${record.artist}` }));
+    }
+  } catch (e) {
+    nodes = [el('p', { class: 'lbl', text: e.status === 404
+      ? "This record isn't in your collection. Pick a different one."
+      : "Couldn't load the tracks. Try again." })];
+    if (c.tracksOf === record) c.tracksOf = null; // Pick the track asks again
+  }
+  if (c.record !== record) return;
+  c.tracks.replaceChildren(...nodes);
+  reveal(c);
+}
+
+function showRecords(c) {
+  showSide(c, 'records');
+  c.search.focus();
+  if (!c.listed) findRecords(c);
+}
+
+async function playedRecently(c) {
+  const { lines: played } = await ask('/api/plays?source=records&limit=200');
+  const records = new Map();
+  for (const l of played) {
+    if (l.release_id && l.release_id !== c.own && !l.removed && !records.has(l.release_id)) {
+      records.set(l.release_id, { release_id: l.release_id, album: l.album, artist: l.artist });
+    }
+  }
+  return [...records.values()].slice(0, 6);
+}
+
+/** Fill the list of records. The search needs two letters. */
+async function findRecords(c) {
+  const asked = ++c.asked;
+  c.listed = true;
+  const words = c.search.value.trim();
+  let label;
+  let records = [];
+  try {
+    if (words.length < 2) {
+      records = c.recent ??= await playedRecently(c);
+      label = records.length ? 'Played recently' : '';
+    } else {
+      await new Promise((r) => setTimeout(r, 200));
+      if (asked !== c.asked) return;
+      const { items } = await ask(`/api/collection/search?q=${encodeURIComponent(words)}`);
+      records = items.map((r) => ({ release_id: r.release_id, album: r.title, artist: r.artist }));
+      label = records.length ? 'Your records' : 'None of your records match';
+    }
+  } catch {
+    label = "Couldn't load your records. Try again.";
+    c.listed = asked !== c.asked; // Different record asks again
+  }
+  if (asked !== c.asked) return;
+  c.found.replaceChildren(
+    el('p', { class: 'lbl', text: label }),
+    el('div', { class: 'recs' }, ...records.map((record) =>
+      el('button', { type: 'button', onclick: () => { c.record = record; showTracks(c); } },
+        cover(record.release_id),
+        el('b', { title: record.album || '', text: record.album || '—' }),
+        el('small', { title: record.artist || '', text: record.artist || '' }),
+      ))),
+  );
+  reveal(c);
 }
 
 function bucketFor(count, maxCount) {
@@ -388,20 +914,27 @@ function renderHeatmap(items, days) {
   }
 }
 
-async function loadAll() {
-  try {
-    const [topR, recentR, heatR] = await Promise.all([
-      fetch('/api/history/top-albums?since_days=30&limit=10'),
-      fetch('/api/history/recent?limit=50'),
-      fetch('/api/history/heatmap?days=90'),
-    ]);
-    if (!topR.ok || !recentR.ok || !heatR.ok) {
-      throw new Error(`HTTP ${topR.status}/${recentR.status}/${heatR.status}`);
-    }
-    const [top, recent, heat] = await Promise.all([
-      topR.json(), recentR.json(), heatR.json(),
-    ]);
+let loads = 0;
 
+/** Load and show everything again. The latest load wins: one begun before a
+ *  fix must not show how things were. */
+async function loadAll(stay) {
+  const load = ++loads;
+  const lookedFor = open?.id;
+  try {
+    const [top, heat, page] = await Promise.all([
+      ask('/api/history/top-albums?since_days=30&limit=10'),
+      ask('/api/history/heatmap?days=90'),
+      fetchLines(lookedFor),
+    ]);
+    if (load !== loads) return;
+    // Change was opened meanwhile, on a line this load didn't reach.
+    if (open && open.id !== lookedFor && !holds(page.lines, open.id)) {
+      await loadAll(stay);
+      return;
+    }
+
+    const release = holdStill(stay ?? open?.id);
     albumsEl.replaceChildren();
     const items = top.items || [];
     if (!items.length) {
@@ -409,17 +942,27 @@ async function loadAll() {
     } else {
       for (const a of items) albumsEl.appendChild(renderAlbum(a));
     }
-
-    renderRecent(recent.plays || []);
     renderHeatmap(heat.items || [], heat.days || 90);
+    lines = page.lines;
+    renderLines(stay ?? open?.id);
+    release();
+    moreEl.hidden = page.next === null;
+    if (earlier) oldest ??= lines.at(-1)?.started_at ?? null;
 
     const now = new Date();
     statusEl.textContent = `Updated ${now.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}`;
   } catch (e) {
-    statusEl.textContent = `Error: ${e.message}`;
+    if (load === loads) statusEl.textContent = `Error: ${e.message}`;
   }
 }
 
+moreEl.addEventListener('click', showEarlier);
+for (const [name, button] of Object.entries(sourceEls)) {
+  button.addEventListener('click', () => showSource(name));
+}
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && open && !e.isComposing) closeChange();
+});
 loadAll();
 setInterval(loadAll, 30000);
 </script>
