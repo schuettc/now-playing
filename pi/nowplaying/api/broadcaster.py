@@ -156,7 +156,8 @@ class Broadcaster:
 
     @property
     def last(self) -> dict[str, Any] | None:
-        """The payload last published. Not to be changed."""
+        """The payload last published. Not to be changed; to publish a
+        change of it, ``amend``."""
         return self._last
 
     def current(self) -> dict[str, Any] | None:
@@ -185,32 +186,45 @@ class Broadcaster:
         ``SENT_AGAIN_FIELDS`` differs, and still returns False because the
         play is the same."""
         async with self._sending:
-            redundant, reason = _payloads_are_redundant(self._last, payload)
-            view = self.view(payload)
-            if redundant and not (
-                reason == "content-identical" and self._differs(view)
-            ):
-                log.info(
-                    "publish: redundant (skipped) reason=%s source=%s title=%r",
-                    reason,
-                    payload.get("source"),
-                    payload.get("title"),
-                )
-                return False
-            # Why: snapshot the payload so later in-place mutations by callers
-            # (the orchestrator publishes state.last_vinyl by reference) don't
-            # retroactively change our notion of "last published" and make the
-            # next publish look redundant.
-            self._last = dict(payload)
+            return await self._publish(payload)
+
+    async def amend(
+        self, change: Callable[[dict[str, Any]], dict[str, Any] | None],
+    ) -> bool:
+        """Publish ``change`` of the last payload, or nothing when that is
+        None. It gets what is last when its turn to send comes, so it can't
+        put back what a publish before it replaced."""
+        async with self._sending:
+            payload = None if self._last is None else change(self._last)
+            return payload is not None and await self._publish(payload)
+
+    async def _publish(self, payload: dict[str, Any]) -> bool:
+        redundant, reason = _payloads_are_redundant(self._last, payload)
+        view = self.view(payload)
+        if redundant and not (
+            reason == "content-identical" and self._differs(view)
+        ):
             log.info(
-                "publish: clients=%d source=%s title=%r release_id=%s",
-                len(self._clients),
+                "publish: redundant (skipped) reason=%s source=%s title=%r",
+                reason,
                 payload.get("source"),
                 payload.get("title"),
-                payload.get("release_id"),
             )
-            await self._send(view)
-            return not redundant
+            return False
+        # Why: snapshot the payload so later in-place mutations by callers
+        # (the orchestrator publishes state.last_vinyl by reference) don't
+        # retroactively change our notion of "last published" and make the
+        # next publish look redundant.
+        self._last = dict(payload)
+        log.info(
+            "publish: clients=%d source=%s title=%r release_id=%s",
+            len(self._clients),
+            payload.get("source"),
+            payload.get("title"),
+            payload.get("release_id"),
+        )
+        await self._send(view)
+        return not redundant
 
     async def refresh(self) -> bool:
         """Send again when what clients are to be shown has changed with no

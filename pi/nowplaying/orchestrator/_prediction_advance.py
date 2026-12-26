@@ -171,14 +171,18 @@ async def apply_new_lengths(state: "State", bcast, release_id: int) -> None:
     _give_lengths(state, release_id, known)
     if state.aside is not None:
         _give_lengths(state.aside, release_id, known)
-    shown = bcast.last
-    if shown and shown.get("source") == "vinyl" and shown.get("release_id") == release_id:
+
+    def with_lengths(shown: dict) -> dict | None:
+        if shown.get("source") != "vinyl" or shown.get("release_id") != release_id:
+            return None
         payload = _payload_with_lengths(shown, known)
         if payload.get("guess"):
             payload["ts"] = iso_z(datetime.now(timezone.utc))
             payload["guess"] = dict(payload["guess"])
             enrich_guess_contract(payload)
-        await bcast.publish(payload)
+        return payload
+
+    await bcast.amend(with_lengths)
 
 
 class _AdvanceMixin:

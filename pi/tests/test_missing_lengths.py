@@ -307,6 +307,46 @@ async def test_lengths_that_arrive_reach_the_screen_the_timeline_and_the_pick(pi
 
 @pytest.mark.asyncio
 @pytest.mark.usefixtures("play_db")
+@pytest.mark.parametrize("rid, position, length", [(RID, "B2", 100), (3, "7", None)])
+async def test_lengths_that_arrive_behind_a_pick_leave_the_pick_on_screen(rid, position, length):
+    from tests import test_pick_wiring as w
+
+    with _pi() as pi, mock.patch.dict(w.RECORDS):
+        await pi.shazam("A1")
+        sent, reads = [], asyncio.Event()
+
+        async def send(msg):
+            await reads.wait()
+            sent.append(msg["payload"])
+
+        pi.bcast._clients.add(mock.MagicMock(closed=False, send_json=send))
+        sending = asyncio.create_task(pi.shazam("A2"))
+        await asyncio.sleep(0)
+        picking = asyncio.create_task(pi.pick(position, rid=rid))
+        while pi.state.pick is None:
+            await asyncio.sleep(0.01)
+        w.RECORDS[RID] = {**w.RECORD, "tracks": [
+            {**t, "duration_seconds": t["duration_seconds"] or 100} for t in w.RECORD["tracks"]
+        ]}
+        arriving = asyncio.create_task(
+            _prediction_advance.apply_new_lengths(pi.state, pi.bcast, RID),
+        )
+        await asyncio.sleep(0.05)
+        assert sent == []
+        reads.set()
+        _, cid, _ = await asyncio.gather(sending, picking, arriving)
+
+        last = sent[-1]
+        assert last == pi.shown
+        assert (last["release_id"], last["track_position"]) == (rid, position)
+        assert (last["match_method"], last["pick"]["id"]) == ("user-identified", cid)
+        assert last.get("duration_seconds") == length
+        if length:
+            assert {t["position"]: t["duration_seconds"] for t in last["tracklist"]}["B2"] == 100
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("play_db")
 async def test_lengths_that_arrive_while_another_source_plays_wait_with_the_pick():
     from tests import test_pick_wiring as w
 
