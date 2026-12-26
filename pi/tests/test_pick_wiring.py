@@ -77,6 +77,7 @@ class Pi:
             fingerprint_enabled=fingerprints,
         )
         self.state.sonos_source = "vinyl"
+        self.state.sonos_state = "PLAYING"
         self.plays: list[dict] = []
         self.fp_db = Path("/nonexistent/fingerprint.db")
 
@@ -477,6 +478,32 @@ async def test_the_length_ends_a_pick_while_recognition_keeps_failing(caplog):
             started + timedelta(seconds=122)
         ).replace(microsecond=0)
         assert "pick ended: reason=length" in caplog.text
+
+
+@pytest.mark.parametrize("by", ["clock", "heartbeat"])
+@pytest.mark.parametrize("why", ["STOPPED", "PAUSED_PLAYBACK", "quiet"])
+async def test_a_pick_that_ends_while_nothing_plays_moves_nothing_on(why, by):
+    with _pi() as pi:
+        await pi.pick("A4")
+        if why == "quiet":
+            pi.orch._handle_capture_silent()
+        else:
+            await pi.sonos("vinyl", state=why)
+        on_screen = pi.shown["state"]
+        assert on_screen == ("PLAYING" if why == "quiet" else why)
+        pi.plays.clear()
+        pi.later(130)
+        if by == "clock":
+            await _feed_loop_turns(pi)
+        else:
+            await pi.miss()
+        assert pi.state.pick is None
+        assert (pi.shown["state"], pi.shown["track_position"]) == (on_screen, "A4")
+        assert pi.plays == []
+        if why != "quiet":
+            await pi.sonos("vinyl")
+            await pi.miss()
+            assert (pi.shown["state"], pi.shown["track_position"]) == ("PLAYING", "A5")
 
 
 async def test_a_length_that_arrives_after_the_song_has_passed_it_ends_the_pick():

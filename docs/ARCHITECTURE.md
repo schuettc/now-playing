@@ -177,7 +177,7 @@ Pure rules, tested in `pi/tests/test_pick_rules.py`; their use is tested in `pi/
 
 | Reason | When |
 |---|---|
-| `length` | The song's listed length is up, counted from `song_began_at`, or without one from the best estimate. The side timeline then goes on to the next track. Checked on every heartbeat and every 5s by `feed_loop`, so it also ends while recognition fails. |
+| `length` | The song's listed length is up, counted from `song_began_at`, or without one from the best estimate. The side timeline then goes on to the next track, but only while the record plays: not when Sonos says it is stopped or paused, nor in a quiet. Checked on every heartbeat and every 5s by `feed_loop`, so it also ends while recognition fails. |
 | `gap` | The side timeline takes a quiet for the end of the track or of the side. |
 | `stopped`, `source` | The idle timer fires, or another source has played for more than `AWAY_LIMIT_S`. |
 | `changed`, `undone` | The user says something else, or takes it back. |

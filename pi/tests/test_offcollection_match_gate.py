@@ -41,6 +41,7 @@ def _ago(seconds: float) -> datetime:
 def _following(position: str | None, started_s_ago: float = 0.0) -> State:
     s = State()
     s.sonos_source = "vinyl"
+    s.sonos_state = "PLAYING"
     s.last_vinyl = {
         "source": "vinyl", "release_id": RID, "artist": "Failure",
         "album": "Fantastic Planet", "title": "Sergeant Politeness",

@@ -56,6 +56,7 @@ def _following(position: str, started_s_ago: float) -> State:
     started = _ago(started_s_ago)
     s = State()
     s.sonos_source = "vinyl"
+    s.sonos_state = "PLAYING"
     s.last_vinyl = {
         "source": "vinyl", "release_id": RID, "artist": "Failure",
         "album": "Fantastic Planet", "title": first["title"],
