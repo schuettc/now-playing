@@ -8,7 +8,7 @@ Route: `replay`. Run with `RUN=/tmp/verify-now-playing/pi-screen`:
 node .agents/skills/verify-now-playing/drives/pi-screen.mjs; echo "exit $?"
 ```
 
-It takes about a minute and a half. At each card it checks that the card ends level with the cover and that every button is 44px high and can be hit, and at the end that the browser logged no error.
+It takes about two minutes. At each card it checks that the card ends level with the cover and that every button is 44px high and can be hit, and at the end that the browser logged no error.
 
 | Step | Selector | What a person sees |
 |---|---|---|
@@ -24,13 +24,13 @@ It takes about a minute and a half. At each card it checks that the card ends le
 | Match its B3 | | A title of three lines; the card has not moved. |
 | Tap Undo, match `Kettle` three seconds from its end, then a miss | `getByTestId('guess-confirm-card')` | "Doorbell" in italics with "Best guess". No other card. |
 | Tap "Yes, that's Doorbell" | | Card "You picked this". |
-| Match `Attic` near its end | `data-card="out-of-date"` | Within about ten seconds: "May be out of date", pill "Last matched 1 min ago", an amber dot in the list. The minutes go up by themselves. |
+| Match `Attic` near its end | `data-card="out-of-date"` | About 35 seconds after: "May be out of date", pill "Last matched 1 min ago", an amber dot in the list. The minutes go up by themselves. |
 | Tap "What's playing?" | | The search page with this record open. |
 
 ## Gotchas
 
 - What ends a pick is in `docs/ARCHITECTURE.md`. Nothing fed in the first twelve seconds after a pick counts against it.
-- When a song's listed length is up, "May be out of date" can show for the seconds until the next clip is matched or the next track is guessed.
+- "May be out of date" comes 30 seconds after a song's listed end, and up to five more until the feed is looked at again. A match or a guess before that keeps it away.
 - A match on a record keeps the other records it is on for "Wrong album"; a pick has none, so the row is missing while a pick holds.
 - A pick by itself writes no history row; the next match, or predicted track, does.
 - The art is always "NO ART" here. To see covers, put `<release id>.jpg` files in `pi/data/art/musicbrainz/` after the start.

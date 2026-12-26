@@ -108,10 +108,28 @@ def test_the_limit_is_120_seconds():
         assert feed_view(payload, _state(), at + timedelta(seconds=seconds))["out_of_date"] is said
 
 
-def test_with_a_length_it_is_when_the_length_is_past():
-    payload = _payload(duration_seconds=200)
-    assert _view(payload, later=165)["out_of_date"] is False
-    assert _view(payload, later=172)["out_of_date"] is True
+def _past_the_end(seconds: float, *, heard: float | None = None) -> bool:
+    """``out_of_date`` this long after a song's listed end, with the last
+    match ``heard`` seconds after that end."""
+    start = _now().replace(microsecond=0)
+    end = start + timedelta(seconds=200)
+    state = _state()
+    if heard is not None:
+        state.last_recognized = (RID, end + timedelta(seconds=heard))
+    payload = _payload(duration_seconds=200, track_started_at=_iso(start))
+    return feed_view(payload, state, end + timedelta(seconds=seconds))["out_of_date"]
+
+
+def test_with_a_length_it_is_thirty_seconds_after_the_end():
+    assert _past_the_end(29) is False
+    assert _past_the_end(30) is True
+    assert _past_the_end(30, heard=-20) is True
+
+
+def test_a_match_within_the_thirty_seconds_keeps_it_away():
+    assert _past_the_end(30, heard=10) is False
+    assert _past_the_end(129, heard=10) is False
+    assert _past_the_end(130, heard=10) is True
 
 
 def test_a_song_still_heard_past_its_length_is_not_out_of_date():

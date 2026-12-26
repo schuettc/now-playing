@@ -25,6 +25,9 @@ CERTAINTY = {
     "predicted": "guessed",
 }
 UNHEARD_LIMIT_S = 120
+# How long after a song's listed end the next one may take to be recognized
+# before the screen is said to be out of date.
+AFTER_END_S = 30
 GUESS_LIMIT_S = 60
 
 
@@ -45,8 +48,8 @@ def _last_recognized(payload: dict, state: "State") -> datetime | None:
 
 def _out_of_date(payload: dict, state: "State", now: datetime) -> bool:
     """A record plays and nothing says any more that this is its song: its
-    listed length is past, or without one it is two minutes since the last
-    match, the pick and the song's start."""
+    listed end is ``AFTER_END_S`` past, or without a length it is two minutes
+    since the last match, the pick and the song's start."""
     if (
         payload.get("source") != "vinyl" or payload.get("state") != "PLAYING"
         or not payload.get("title") or state.quiet_began_at is not None
@@ -64,7 +67,7 @@ def _out_of_date(payload: dict, state: "State", now: datetime) -> bool:
     length = payload.get("duration_seconds")
     if length and started:
         end = started + timedelta(seconds=length)
-        if now < end:
+        if now < end + timedelta(seconds=AFTER_END_S):
             return False
         if max(signs) <= end:
             return True

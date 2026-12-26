@@ -113,7 +113,7 @@ await drive('pi-screen', '/', async (page, shot) => {
   await feed({ hear: null });
   await title('Doorbell');
   await page.getByTestId('guess-confirm-card').waitFor();
-  await card.waitFor({ state: 'detached', timeout: 1000 }); // out of date until the guess
+  assert.equal(await card.count(), 0);
   await buttonsCanBeHit(page);
   await shot('guess');
   await button("Yes, that's Doorbell").click();
@@ -125,6 +125,9 @@ await drive('pi-screen', '/', async (page, shot) => {
   if ((await onScreen()).title !== 'Attic') await button('Undo').click();
   await feed(orchard('Attic', 39));
   await title('Attic');
+  await page.waitForTimeout(10_000); // over by now, and not said yet
+  assert.equal((await onScreen()).out_of_date, false);
+  await page.locator('[data-card="out-of-date"]').waitFor({ timeout: 40_000 });
   await says('out-of-date', 'May be out of date Nothing recognized for 1 minute. The next song may be playing. What’s playing?', 'Last matched 1 min ago');
   await inPlace(1);
   // It counts on by itself: the browser's clock moves, the server sends nothing.

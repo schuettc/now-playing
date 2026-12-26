@@ -393,7 +393,7 @@ cross-worker coordination; resets on restart.
 | `certainty` | `picked`, `heard` (recognized, or named by Sonos), `guessed`, or null |
 | `pick` | `{"id", "track_position"}` while a pick holds, else null |
 | `last_recognized_at` | when a match was last accepted for this record |
-| `out_of_date` | a record plays with no quiet in progress, and its listed length is past with no match since; or, without a length or when it was still heard past it, two minutes have passed since the last match, the pick and the song's start |
+| `out_of_date` | a record plays with no quiet in progress, and its listed end is 30 seconds past (`AFTER_END_S`) with no match or pick since that end; or, without a length or when it was still heard past it, two minutes have passed since the last match, the pick and the song's start |
 | `guess` | the guess, until it is refused or its time is up, counted from the guessed track's start (a minute when it has no length) |
 
 Every 5s `Orchestrator.feed_loop` ends a pick whose length is up (`_end_pick_on_time`) and calls `Broadcaster.refresh()`, which sends again only what has changed.

@@ -71,7 +71,7 @@ What to do: nothing. This is the system rewarding you for past taps.
 
 ![May be out of date — Attic is still on screen, with a card at the bottom left: "Nothing recognized for 3 minutes. The next song may be playing." and a "What's playing?" button. The status pill reads Last matched 3 min ago with an amber dot.](screenshots/kiosk-out-of-date.png)
 
-What it means: the song on screen should be over by now and the system hasn't recognized anything since, so the next one may be playing. When it doesn't know how long the song is, it says so after two minutes without recognizing anything.
+What it means: the song on screen should have ended at least 30 seconds ago and the system hasn't recognized anything since, so the next one may be playing. When it doesn't know how long the song is, it says so after two minutes without recognizing anything.
 
 What to do: tap **What's playing?** and pick the track, or wait. The note goes away as soon as something is recognized.
 
