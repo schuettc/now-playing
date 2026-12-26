@@ -15,13 +15,17 @@ It drives the page at 1280 by 800, then at a phone's 390 by 844, and moves the p
 | Open `/dashboard` | text starting `Updated ` | Harbor Lights 3 plays, Far Stations 1 play, Short Songs 1 play. **Records** is on; 50 lines, "Harbor Lights · The Paper Lanterns" first; the four plays of "Paper Boats" are one line. |
 | **Everything**, then **Records** | `button` by name | "Slow Signal · Glass Meridian" is fifth, with no buttons; then it is gone. |
 | **Change** on "Last Train Inland", by keyboard | `#recent .row:not(.head)`; `#recent .edit` | The record's tracks A1 to B3 under the line, "B3 Last Train Inland" marked "as saved". Escape closes it and Change has the focus again. |
-| Pick B2 `Harbor Lights` there | `.tracks button` | Three lines become one, "Part of it was Last Train Inland". **Undo** makes them three again. |
+| Pick B2 `Harbor Lights` there, then A2 for the line that makes | `.tracks button` | Three lines become one, "Part of it was Last Train Inland"; then "Salt and Rope", "Was Harbor Lights and Last Train Inland". **Undo** twice makes them three again. |
 | **Change** on "Paper Boats", **Different record** | text box `Search your records` | "Played recently": Short Songs, Twelve Rooms. Type `zebra`: "None of your records match". Type `tin orch`: "Your records", Short Songs. |
 | Match `Kettle` and let 30 seconds pass | `#albums .album` with `.title` and `.plays` | "Kettle · Tin Orchard" on top, Short Songs 2 plays. Change is still open where it was, with what was typed. |
 | Pick Short Songs, then `Attic` | `.recs button`, `.tracks button` | "Attic · Tin Orchard", "Was Paper Boats". Short Songs 3 plays, one more in Activity. **Undo** brings both back. |
+| Press Cancel and Escape before that is saved and shown | `.edit` | Nothing: the panel can't be used once a track is chosen. |
 | **Remove** "Last Train Inland" | `.row.gone` | Crossed out, "Removed", with only **Undo**, which brings it back. |
-| A fix that can't be saved | `.note.bad` | "Couldn't save that. Try again.", or for a play that is gone "That play is no longer there. Reload the page." The song stays as it was. |
-| **Show earlier plays**, then match `Doorbell` and let 30 seconds pass | `button` by name | All 75 lines and no button; then 76, and the page has not moved. |
+| The second click of a double click on **Remove**, **Change** or a record | | Nothing. |
+| **Change** on "Window · Tin Orchard", 20 days ago | `.tracks button` | A3 is "Stairs" and not marked "as saved", though the position is right. Pick it: "Was Window". |
+| A fix that can't be saved | `.note.bad` | "Couldn't save that. Try again.", or for a play that is gone "That play is no longer there. Reload the page." The song stays as it was, and Change stays open for another try. |
+| Match `Doorbell`, and open **Change** on the last line while the 30-second reload is on its way | | The new song shows and Change stays open, with what was typed. |
+| **Show earlier plays**, then match `Stairs` and let 30 seconds pass | `button` by name | All 76 lines and no button; then 77, and the page has not moved. |
 | The same page on a phone | | Nothing scrolls sideways, also with Change open. |
 
 The data behind it: `/api/plays?source=records&limit=50`, `/api/history/top-albums?since_days=30&limit=10`, `/api/history/heatmap?days=90`, or `sqlite3 pi/data/play_history.sqlite 'SELECT * FROM plays_fixed ORDER BY started_at DESC'`. `plays` has what was saved, `play_fixes` and `corrections` what was fixed.

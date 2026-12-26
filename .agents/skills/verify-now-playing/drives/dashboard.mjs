@@ -32,10 +32,33 @@ await drive('dashboard', '/dashboard', async (page, shot) => {
     await reloaded;
     await page.waitForTimeout(200);
   };
+  // The second click of a double click, with the pointer where it is.
+  const clickAgain = async (at) => {
+    await at?.hover();
+    await page.mouse.down({ clickCount: 2 });
+    await page.mouse.up({ clickCount: 2 });
+    await page.waitForTimeout(300);
+  };
+  // Hold back the server's next answer to a request until told to let go.
+  const hold = async (url) => {
+    let letGo;
+    let arrived;
+    const told = new Promise((r) => { letGo = r; });
+    const here = new Promise((r) => { arrived = r; });
+    await page.route(url, async (route) => {
+      const response = await route.fetch();
+      arrived();
+      await told;
+      await route.fulfill({ response });
+    }, { times: 1 });
+    return { here, letGo };
+  };
   const noSidewaysScroll = async () => assert.equal(
     await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), 0,
   );
 
+  const thrown = [];
+  page.on('pageerror', (e) => thrown.push(String(e)));
   await page.clock.install();
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.reload();
@@ -80,6 +103,12 @@ await drive('dashboard', '/dashboard', async (page, shot) => {
   assert.equal(await track(0), 'Harbor Lights · The Paper Lanterns\nPart of it was Last Train Inland');
   assert.deepEqual(await focused(), [0, 'Change']);
   await shot('joined');
+  await button(0, 'Change').click();
+  await edit.getByRole('button', { name: /^A2/ }).click();
+  await until('it says every title it was changed from', async () => (await track(0))
+    === 'Salt and Rope · The Paper Lanterns\nWas Harbor Lights and Last Train Inland');
+  await button(0, 'Undo').click();
+  await until('the last change is undone', async () => (await track(0)).startsWith('Harbor Lights'));
   await button(0, 'Undo').click();
   await until('the songs part', async () => (await track(1)) === start[1]);
   assert.deepEqual(await list(5), start);
@@ -110,7 +139,22 @@ await drive('dashboard', '/dashboard', async (page, shot) => {
   await shot('after-a-reload');
 
   await edit.getByRole('button', { name: /Short Songs/ }).click();
+  await clickAgain(edit.getByRole('button', { name: /Attic/ }));
+  assert.equal(await edit.count(), 1, 'the second click on the record picks no track');
+  // Once it is sent the panel can't be used, up to when the song shows.
+  const sent = await hold(/\/api\/plays\/fix$/);
+  const shown = await hold(/\/api\/plays\?/);
   await edit.getByRole('button', { name: /Attic/ }).click();
+  const cancel = await edit.getByRole('button', { name: 'Cancel' }).boundingBox();
+  for (const stage of [sent, shown]) {
+    await stage.here;
+    await page.waitForTimeout(100);
+    await page.mouse.click(cancel.x + cancel.width / 2, cancel.y + cancel.height / 2);
+    await page.keyboard.press('Escape');
+    assert.equal(await edit.count(), 1);
+    assert.deepEqual(thrown, []);
+    stage.letGo();
+  }
   await until('the song is changed', async () =>
     (await track(4)) === 'Attic · Tin Orchard\nWas Paper Boats');
   assert.equal(await row(4).locator('.album').innerText(), 'Short Songs');
@@ -125,11 +169,33 @@ await drive('dashboard', '/dashboard', async (page, shot) => {
   // Remove, and back.
   await button(2, 'Remove').click();
   await until('the song is removed', async () => /Removed$/.test(await track(2)));
+  await clickAgain();
+  assert.match(await track(2), /Removed$/, 'the second click on Remove is not one on Undo');
   assert.deepEqual(await row(2).getByRole('button').allTextContents(), ['Undo']);
   assert.match(await row(2).locator('.album').evaluate((e) => getComputedStyle(e).textDecorationLine), /line-through/);
   await shot('removed');
   await button(2, 'Undo').click();
   await until('the song is back', async () => (await track(2)) === start[1]);
+  await clickAgain(button(2, 'Change'));
+  assert.equal(await edit.count(), 0);
+
+  // The right position with another song's title isn't "as saved".
+  assert.equal(await track(12), 'Window · Tin Orchard');
+  await button(12, 'Change').click();
+  await edit.getByRole('button', { name: /^A3/ }).waitFor();
+  assert.equal(await edit.getByText('as saved').count(), 0);
+  await edit.getByRole('button', { name: /^A3/ }).click();
+  await until('its title is put right', async () => (await track(12)) === 'Stairs · Tin Orchard\nWas Window');
+  await button(12, 'Undo').click();
+  await until('its title is back', async () => (await track(12)) === 'Window · Tin Orchard');
+  // Either of a track's two titles is its own.
+  for (const names of [{ title: 'Window (2019 Mix)', clean_title: 'Window' }, { title: 'Window', clean_title: 'Win' }]) {
+    await page.route('**/api/release/102/tracklist', (route) =>
+      route.fulfill({ json: { ok: true, tracks: [{ position: 'A3', ...names }] } }), { times: 1 });
+    await button(12, 'Change').click();
+    await edit.getByText('as saved').waitFor();
+    await page.keyboard.press('Escape');
+  }
 
   // What can't be saved says so, and changes nothing.
   const refuse = (how) => page.evaluate((how) => {
@@ -150,27 +216,44 @@ await drive('dashboard', '/dashboard', async (page, shot) => {
   await until('it says why', async () =>
     (await track(2)) === `${start[1]}\nThat play is no longer there. Reload the page.`);
   await shot('refused');
+  assert.match(await page.evaluate(() => document.activeElement.textContent), /^B2/);
   await refuse(null);
   await edit.getByRole('button', { name: 'Cancel' }).click();
   assert.equal(await track(2), start[1]);
 
+  // A reload begun before Change was opened, whose answer no longer has the
+  // line: a new song pushed it off the end.
+  await feed({ hear: { artist: 'Tin Orchard', title: 'Doorbell', offset: 5 } });
+  const early = await hold(/\/api\/plays\?/);
+  await page.clock.fastForward(30_000);
+  await early.here;
+  const lastLine = await track(49);
+  await button(49, 'Change').click();
+  await edit.getByRole('button', { name: 'Different record' }).click();
+  await search.fill('zebra');
+  early.letGo();
+  await until('the new song shows', async () => (await track(0)) === 'Doorbell · Tin Orchard');
+  assert.equal(await search.inputValue(), 'zebra');
+  assert.equal(await page.locator('#recent .row.open .track').innerText(), lastLine);
+  await page.keyboard.press('Escape');
+
   // As far back as was saved, and a reload keeps it.
   const more = page.getByRole('button', { name: 'Show earlier plays' });
   await more.click();
-  await until('all of them show', async () => (await rows().count()) === 75);
+  await until('all of them show', async () => (await rows().count()) === 76);
   assert.equal(await more.isVisible(), false);
-  assert.equal(await track(74), 'Hallway · Cedar Avenue');
+  assert.equal(await track(75), 'Hallway · Cedar Avenue');
   await row(70).scrollIntoViewIfNeeded();
   const at = (await row(70).boundingBox()).y;
-  await feed({ hear: { artist: 'Tin Orchard', title: 'Doorbell', offset: 5 } });
+  await feed({ hear: { artist: 'Tin Orchard', title: 'Stairs', offset: 5 } });
   await tick();
-  assert.equal(await rows().count(), 76);
+  assert.equal(await rows().count(), 77);
   assert.ok(Math.abs((await row(71).boundingBox()).y - at) < 1, 'the page stays where it was');
 
   // A phone.
   await page.setViewportSize({ width: 390, height: 844 });
   await noSidewaysScroll();
-  await button(4, 'Change').click();
+  await button(5, 'Change').click();
   await edit.getByText('as saved').waitFor();
   await noSidewaysScroll();
   await shot('phone-tracks');
@@ -182,5 +265,5 @@ await drive('dashboard', '/dashboard', async (page, shot) => {
 
   // Every saved play is as it was.
   const now = await get('/api/plays?source=all&limit=200');
-  assert.deepEqual(now.lines.slice(2), saved.lines);
+  assert.deepEqual(now.lines.slice(3), saved.lines);
 });

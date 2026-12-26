@@ -427,6 +427,10 @@ function el(tag, props = {}, ...children) {
   return node;
 }
 
+/** A click handler that lets the second click of a double click go: by then
+ *  another button can be under the pointer. */
+const once = (act) => (e) => { if (e.detail <= 1) act(); };
+
 function fmtRelative(unixSec) {
   if (!unixSec) return '';
   const now = Date.now() / 1000;
@@ -523,13 +527,14 @@ const headEl = el('div', { class: 'row head' },
 const emptyEl = el('div', { class: 'empty', text: 'No plays yet.' });
 
 const lineOf = (id) => lines.find((l) => l.play_ids.includes(id));
+const holds = (some, id) => some.some((l) => l.play_ids.includes(id));
 const rowOf = (id) => shown.get(lineOf(id)?.play_ids[0])?.node;
 
 function noteOf(line) {
   if (line.removed) return 'Removed';
   if (line.was) return `Was ${line.was}`;
   if (line.partly_was) return `Part of it was ${line.partly_was}`;
-  return line.fix_id ? 'Changed' : null; // from several names
+  return null;
 }
 
 function renderLine(line, isOpen, problem) {
@@ -544,11 +549,11 @@ function renderLine(line, isOpen, problem) {
   const act = el('div', { class: 'act' });
   if (line.can_fix && !isOpen) {
     if (!line.removed) {
-      act.appendChild(el('button', { type: 'button', text: 'Change', onclick: () => openChange(id) }));
+      act.appendChild(el('button', { type: 'button', text: 'Change', onclick: once(() => openChange(id)) }));
     }
     act.appendChild(line.fix_id
-      ? el('button', { type: 'button', text: 'Undo', onclick: () => undo(id) })
-      : el('button', { type: 'button', class: 'quiet', text: 'Remove', onclick: () => fix(id, { remove: true }) }));
+      ? el('button', { type: 'button', text: 'Undo', onclick: once(() => undo(id)) })
+      : el('button', { type: 'button', class: 'quiet', text: 'Remove', onclick: once(() => fix(id, { remove: true })) }));
   }
   return el('div', {
     class: 'row' + (isOpen ? ' open' : '') + (line.removed ? ' gone' : ''), 'data-play': id,
@@ -623,8 +628,11 @@ function renderLines(stay) {
   release();
 }
 
-async function fetchLines() {
-  const backTo = oldest ?? lineOf(open?.id)?.started_at ?? Infinity;
+/** The lines to show, back to the one with the play given: that song may
+ *  have joined an earlier one since, so it is looked for a day further back. */
+async function fetchLines(id) {
+  const backTo = oldest ?? Infinity;
+  const lookTo = id === undefined ? Infinity : lineOf(id).started_at - 86400;
   const got = [];
   let next = null;
   do {
@@ -633,7 +641,10 @@ async function fetchLines() {
     const page = await ask(`/api/plays?source=${source}&limit=${left > 0 ? Math.min(left, 200) : 10}${from}`);
     got.push(...page.lines);
     next = page.next;
-  } while (next && (got.length < wanted || got.at(-1).started_at > backTo));
+  } while (next && (
+    got.length < wanted || got.at(-1).started_at > backTo
+    || (got.at(-1).started_at > lookTo && !holds(got, id))
+  ));
   return { lines: got, next };
 }
 
@@ -669,10 +680,13 @@ async function save(id, send) {
   if (saving.has(id)) return;
   saving.add(id);
   const line = lineOf(id);
+  const c = open?.id === id ? open : null;
+  const at = c?.panel.contains(document.activeElement) ? document.activeElement : null;
+  if (c) c.panel.inert = true; // until the song shows, or it is refused
   let problem = null;
   try {
     await send(line);
-    if (open?.id === id) open = null;
+    if (c && open === c) open = null;
   } catch (e) {
     problem = e.reason === 'unknown-play'
       ? 'That play is no longer there. Reload the page.'
@@ -682,9 +696,15 @@ async function save(id, send) {
   if (problem) {
     refused.set(id, problem);
     renderLines(id);
+    if (c) c.panel.inert = false;
+    if (document.activeElement === document.body) at?.focus({ preventScroll: true });
+    saving.delete(id);
+    await loadAll(id);
+    return;
   }
   await loadAll(id);
   renderLines(id);
+  if (at && !open && document.activeElement === document.body) focusLine(id, 'Change');
   saving.delete(id);
 }
 
@@ -729,6 +749,7 @@ function openChange(id) {
 }
 
 function closeChange() {
+  if (!open || open.panel.inert) return;
   const { id } = open;
   open = null;
   forgetProblem(id);
@@ -765,12 +786,13 @@ async function showTracks(c) {
     const { tracks } = await ask(`/api/release/${encodeURIComponent(record.release_id)}/tracklist`);
     const line = lineOf(c.id);
     nodes = [el('div', { class: 'tracks' }, ...tracks.filter((t) => t.position).map((t) => {
-      const saved = line?.release_id === record.release_id && line.track_position === t.position;
+      const saved = line?.release_id === record.release_id && line.track_position === t.position
+        && [t.clean_title, t.title].includes(line.title);
       return el('button', {
         type: 'button', class: saved ? 'cur' : null,
-        onclick: () => (saved ? closeChange() : fix(c.id, {
+        onclick: once(() => (saved ? closeChange() : fix(c.id, {
           release_id: record.release_id, track_position: t.position,
-        })),
+        }))),
       },
         el('b', { text: t.position }),
         el('span', { text: t.clean_title || t.title || '—' }),
@@ -898,13 +920,19 @@ let loads = 0;
  *  fix must not show how things were. */
 async function loadAll(stay) {
   const load = ++loads;
+  const lookedFor = open?.id;
   try {
     const [top, heat, page] = await Promise.all([
       ask('/api/history/top-albums?since_days=30&limit=10'),
       ask('/api/history/heatmap?days=90'),
-      fetchLines(),
+      fetchLines(lookedFor),
     ]);
     if (load !== loads) return;
+    // Change was opened meanwhile, on a line this load didn't reach.
+    if (open && open.id !== lookedFor && !holds(page.lines, open.id)) {
+      await loadAll(stay);
+      return;
+    }
 
     const release = holdStill(stay ?? open?.id);
     albumsEl.replaceChildren();

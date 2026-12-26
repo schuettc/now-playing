@@ -31,7 +31,7 @@
      "tracks": [["A1", "Hallway"], ["A2", "Kitchen"], ["A3", "Pantry"], ["A4", "Cellar"], ["A5", "Study"], ["A6", "Parlor"],
                 ["A7", "Landing"], ["A8", "Nursery"], ["A9", "Closet"], ["A10", "Bathroom"], ["A11", "Loft"], ["A12", "Porch"]]},
     {"days_ago": 20, "release_id": 102, "artist": "Tin Orchard", "album": "Short Songs", "source": "vinyl", "match_method": "shazam",
-     "tracks": [["A1", "Kettle"], ["A2", "Doorbell"], ["A3", "Stairs"]]},
+     "tracks": [["A1", "Kettle"], ["A2", "Doorbell"], ["A3", "Window"]]},
     {"days_ago": 10, "release_id": 101, "artist": "The Paper Lanterns", "album": "Harbor Lights", "source": "vinyl", "match_method": "shazam",
      "tracks": [["B1", "Paper Boats"], ["B2", "Harbor Lights"], ["B3", "Last Train Inland"]]},
     {"days_ago": 3, "release_id": 101, "artist": "The Paper Lanterns", "album": "Harbor Lights", "source": "vinyl", "match_method": "shazam",
