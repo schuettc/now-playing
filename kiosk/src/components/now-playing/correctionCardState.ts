@@ -5,7 +5,7 @@ export type Card =
   | { kind: 'undone' }
   /** `minutes` is null when nothing has been recognized for this record. */
   | { kind: 'out-of-date'; minutes: number | null }
-  | { kind: 'picked'; id: number; what: 'track' | 'record' };
+  | { kind: 'picked'; id: number };
 
 interface Shown {
   /** The guess card is in the same column and asks something itself. */
@@ -25,9 +25,5 @@ export function cardFor(
   if (undoneId !== null && !pickedSince) return { kind: 'undone' };
   if (data.out_of_date) return { kind: 'out-of-date', minutes: minutesSinceMatch(data, nowMs) };
   if (!data.pick) return null;
-  return {
-    kind: 'picked',
-    id: data.pick.id,
-    what: data.pick.track_position === null ? 'record' : 'track',
-  };
+  return { kind: 'picked', id: data.pick.id };
 }

@@ -55,13 +55,13 @@ The drain bar is the time pressure cue. You don't need to tap immediately — yo
 
 ### 5. Picked by you
 
-![Picked by you — Low Tide after tapping it in the tracklist. A card at the bottom left says "You picked this" with an Undo button, and the status pill reads VINYL · Picked by you with a purple dot.](screenshots/kiosk-picked.png)
+![Picked by you — Low Tide after tapping it in the tracklist. An Undo button stands at the bottom left, and the status pill reads VINYL · Picked by you with a purple dot.](screenshots/kiosk-picked.png)
 
 What it means: you said what's playing, by tapping Yes on a guess, a track in the list, or a track or record on the search page. That holds until the song ends, whatever the system hears in the meantime. It also learns the audio in the background, every 15 seconds or so, so it won't need to ask next time.
 
 What to do: nothing. If you tapped the wrong one, tap **Undo**: the song that was there comes back, and the system forgets what it learned from your pick. Undo stays for as long as that song plays, and tapping it again takes back the pick before.
 
-If you only said which record it is, the card reads "You picked this record". The system stays on that record and keeps following its tracks.
+If you only said which record it is, the system stays on that record and keeps following its tracks.
 
 ### 6. Confirmed via fingerprint
 
@@ -71,7 +71,7 @@ What to do: nothing. This is the system rewarding you for past taps.
 
 ### 7. May be out of date
 
-![May be out of date — Attic is still on screen, with a card at the bottom left: "Nothing recognized for 3 minutes. The next song may be playing." and a "What's playing?" button. The status pill reads Last matched 3 min ago with an amber dot.](screenshots/kiosk-out-of-date.png)
+![May be out of date — Attic is still on screen, with a card at the bottom left: "Nothing recognized for 3 minutes." and a "What's playing?" button. The status pill reads Last matched 3 min ago with an amber dot.](screenshots/kiosk-out-of-date.png)
 
 What it means: the song on screen should have ended at least 30 seconds ago and the system hasn't recognized anything since, so the next one may be playing. When it doesn't know how long the song is, it says so after two minutes without recognizing anything.
 

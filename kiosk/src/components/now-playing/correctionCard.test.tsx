@@ -22,9 +22,9 @@ describe('which card shows', () => {
   });
 
   it('a picked track, and a picked record', () => {
-    expect(card(PICKED)).toEqual({ kind: 'picked', id: 7, what: 'track' });
+    expect(card(PICKED)).toEqual({ kind: 'picked', id: 7 });
     expect(card({ pick: { id: 8, track_position: null } })).toEqual({
-      kind: 'picked', id: 8, what: 'record',
+      kind: 'picked', id: 8,
     });
   });
 
@@ -62,17 +62,17 @@ describe('what it says', () => {
     ).replace(/<\/(span|div|button)>/g, '|').replace(/<[^>]+>/g, '').replace(/\|+/g, '|');
 
   it('for a pick', () => {
-    expect(text(PICKED)).toBe('You picked this|Undo|');
-    expect(text({ pick: { id: 7, track_position: null } })).toBe('You picked this record|Undo|');
+    expect(text(PICKED)).toBe('Undo|');
+    expect(text({ pick: { id: 7, track_position: null } })).toBe('Undo|');
   });
 
   it('after an undo', () => {
-    expect(text({}, 7)).toBe('Undone|The Pi also forgot what it learned from your pick.|');
+    expect(text({}, 7)).toBe('Undone|');
   });
 
   it('when it may be out of date', () => {
     expect(text(STALE)).toBe(
-      'May be out of date|Nothing recognized for 3 minutes. The next song may be playing.|What’s playing?|',
+      'May be out of date|Nothing recognized for 3 minutes.|What’s playing?|',
     );
     expect(text({ out_of_date: true, last_recognized_at: minutesAgo(1) })).toContain('for 1 minute.');
     expect(text({ out_of_date: true })).toContain('|Nothing recognized yet.|');

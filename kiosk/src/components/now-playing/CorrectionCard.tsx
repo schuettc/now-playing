@@ -9,12 +9,7 @@ import { useStore } from '@/store/useStore';
 import type { NowPlaying } from '@/types';
 import { cardFor, type Card } from './correctionCardState';
 
-const LOOKS: Record<Card['kind'], { background: string; border: string; dot: string }> = {
-  picked: {
-    background: 'rgba(181,156,232,0.10)',
-    border: '1px solid rgba(181,156,232,0.4)',
-    dot: 'var(--dot-user)',
-  },
+const LOOKS: Record<Exclude<Card['kind'], 'picked'>, { background: string; border: string; dot: string }> = {
   undone: {
     background: 'rgba(0,0,0,0.28)',
     border: '1px solid rgba(255,255,255,0.14)',
@@ -30,7 +25,7 @@ const LOOKS: Record<Card['kind'], { background: string; border: string; dot: str
 function outOfDateText(minutes: number | null): string {
   if (minutes === null) return 'Nothing recognized yet.';
   const ago = minutes === 1 ? '1 minute' : `${minutes} minutes`;
-  return `Nothing recognized for ${ago}. The next song may be playing.`;
+  return `Nothing recognized for ${ago}.`;
 }
 
 function Heading({ dot, children }: { dot: string; children: ReactNode }) {
@@ -62,6 +57,21 @@ interface ViewProps {
 }
 
 export function CorrectionCardView({ card, busy, onUndo, onAsk }: ViewProps) {
+  if (card.kind === 'picked') {
+    return (
+      <div data-testid="correction-card" data-card={card.kind}>
+        <TapButton
+          intent="ghost"
+          className="w-full"
+          style={{ borderColor: 'rgba(255,255,255,0.28)', background: 'rgba(0,0,0,0.28)' }}
+          disabled={busy}
+          onClick={() => onUndo(card.id)}
+        >
+          Undo
+        </TapButton>
+      </div>
+    );
+  }
   const { dot, ...frame } = LOOKS[card.kind];
   return (
     <div
@@ -70,28 +80,7 @@ export function CorrectionCardView({ card, busy, onUndo, onAsk }: ViewProps) {
       className="w-full overflow-hidden rounded-[14px] px-5 pb-5 pt-4 backdrop-blur-md"
       style={frame}
     >
-      {card.kind === 'picked' && (
-        <>
-          <Heading dot={dot}>
-            {card.what === 'record' ? 'You picked this record' : 'You picked this'}
-          </Heading>
-          <TapButton
-            intent="ghost"
-            className="mt-4 w-full"
-            style={{ borderColor: 'rgba(255,255,255,0.28)' }}
-            disabled={busy}
-            onClick={() => onUndo(card.id)}
-          >
-            Undo
-          </TapButton>
-        </>
-      )}
-      {card.kind === 'undone' && (
-        <>
-          <Heading dot={dot}>Undone</Heading>
-          <Body>The Pi also forgot what it learned from your pick.</Body>
-        </>
-      )}
+      {card.kind === 'undone' && <Heading dot={dot}>Undone</Heading>}
       {card.kind === 'out-of-date' && (
         <>
           <Heading dot={dot}>May be out of date</Heading>
@@ -106,8 +95,8 @@ export function CorrectionCardView({ card, busy, onUndo, onAsk }: ViewProps) {
 }
 
 /**
- * What can be undone, that it was undone, or that the screen may be out of
- * date: one card at a time (see `cardFor`), at the bottom of the left
+ * Undo while a pick holds, that it was undone, or that the screen may be out of
+ * date: one at a time (see `cardFor`), at the bottom of the left
  * column, level with the bottom of the cover whatever is above it.
  */
 export function CorrectionCard({ data, guessShown }: { data: NowPlaying; guessShown: boolean }) {
