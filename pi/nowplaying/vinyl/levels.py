@@ -1,4 +1,5 @@
-"""Audio level thresholds for the vinyl capture chain — single source of truth.
+"""Audio level thresholds and clip length for the vinyl capture chain — single
+source of truth.
 
 These dBFS-RMS thresholds decide "program audio present" vs "silence" across
 both the capture daemon (``scripts/capture_proto.py``) and the orchestrator
@@ -23,3 +24,8 @@ SILENCE_DB = -34.0
 # up-cross AND by the orchestrator to classify a heartbeat as music (recognition
 # routing in `_is_music_level`, and dead-air detection in the track-guess gate).
 MUSIC_DB = -30.0
+
+# Seconds of sound in one clip: the capture daemon records with this, and the
+# orchestrator takes it off a clip's time (its end) to know when it began.
+# Shazam's backend silently rejects clips of 15 s or more.
+CLIP_LENGTH_S = 12.0

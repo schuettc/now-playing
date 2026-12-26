@@ -89,7 +89,8 @@ def on_match(
     pick: Pick, tracks: list[dict], release_id: int | None,
     position: str | None, title: str | None, heard_at: datetime,
 ) -> bool:
-    """Count a match against the pick. True when the pick ends."""
+    """Count a match against the pick. True when the pick ends. ``heard_at``
+    is when its clip began: sound from before the pick says nothing."""
     if heard_at <= pick.picked_at:
         return False
     release_id, position = on_record(pick, tracks, release_id, position, title)

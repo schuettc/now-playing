@@ -28,6 +28,7 @@ import nowplaying.orchestrator._class as _oc  # noqa: E402 — deferred circular
 
 from nowplaying.discovery import fingerprint as discovery_fingerprint
 from nowplaying.vinyl import fingerprint, promotion
+from nowplaying.vinyl.levels import CLIP_LENGTH_S
 from nowplaying.vinyl.runtime import to_now_playing_vinyl
 from nowplaying.orchestrator.fingerprint import (
     _build_blind_fingerprint_payload,
@@ -76,6 +77,12 @@ def _clip_time(clip_path: Path | None) -> datetime:
     if not 0 <= (now - taken).total_seconds() <= _CLIP_TIME_MAX_AGE_S:
         return now
     return taken
+
+
+def _clip_began(clip_path: Path | None) -> datetime:
+    """When the clip's first second was recorded. Its name is written at the
+    end of it."""
+    return _clip_time(clip_path) - timedelta(seconds=CLIP_LENGTH_S)
 
 
 def _best_other_track_hits(hits) -> int:
@@ -250,7 +257,7 @@ class HeartbeatHandlersMixin:
             return
         heard = (rid, result.get("track_position"), result.get("title"))
         if await self._pick_keeps_screen(
-            audio_source_label, *heard, _clip_time(clip_path),
+            audio_source_label, *heard, _clip_began(clip_path),
         ):
             return
         self._forget_song_start_if_another(*heard)
@@ -493,7 +500,7 @@ class HeartbeatHandlersMixin:
             return True
         if await self._pick_keeps_screen(
             audio_source_label, top.release_id, top.track_position, None,
-            _clip_time(clip_path),
+            _clip_began(clip_path),
         ):
             return True
         # Clear the stale anchor so predicted-advance can't use it.
@@ -550,7 +557,7 @@ class HeartbeatHandlersMixin:
             return True
         if await self._pick_keeps_screen(
             audio_source_label, top.release_id, top.track_position, None,
-            _clip_time(clip_path),
+            _clip_began(clip_path),
         ):
             # The clip is the picked track's, whatever it sounded like.
             if wav_bytes is not None:
@@ -698,7 +705,7 @@ class HeartbeatHandlersMixin:
             return True
         if await self._pick_keeps_screen(
             audio_source_label, top.release_id, top.track_position, None,
-            _clip_time(clip_path),
+            _clip_began(clip_path),
         ):
             return True
         payload = _build_blind_fingerprint_payload(top, audio_source_label)

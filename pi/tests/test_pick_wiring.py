@@ -19,6 +19,7 @@ from nowplaying.main import Orchestrator, State
 from nowplaying.orchestrator import _sonos_handlers
 from nowplaying.vinyl import promotion
 from nowplaying.vinyl.fingerprint import Hit
+from nowplaying.vinyl.levels import CLIP_LENGTH_S
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.usefixtures("play_db")]
 
@@ -113,7 +114,7 @@ class Pi:
             control.identify_clip, {"release_id": rid, "track_position": position},
         )
 
-    async def shazam(self, position: str, rid: int = RID, *, taken_ago: float = 0) -> None:
+    async def shazam(self, position: str, rid: int = RID, *, taken_ago: float | None = None) -> None:
         rel = RECORDS[rid]
         row = next(t for t in rel["tracks"] if t["position"] == position)
         await self.orch._publish_shazam_match(
@@ -126,11 +127,14 @@ class Pi:
             "vinyl", self._clip(taken_ago), MUSIC,
         )
 
-    @staticmethod
-    def _clip(taken_ago: float = 0) -> Path:
-        # A clip's name is in whole seconds; one second on is after a pick
-        # made just now, which is what a later clip is.
-        return Path(f"/clips/{int(time.time() + 1 - taken_ago)}_heartbeat.wav")
+    def _clip(self, taken_ago: float | None = None) -> Path:
+        """The clip that ended ``taken_ago`` seconds ago; by default the one
+        after the last, fifteen seconds of record later."""
+        if taken_ago is None:
+            taken_ago = 0
+            if self.state.pick is not None:
+                self.state.pick.picked_at -= timedelta(seconds=15)
+        return Path(f"/clips/{int(time.time() - taken_ago)}_heartbeat.wav")
 
     async def fingerprint(self, position: str, wav: bytes | None = b"wav") -> bool:
         hit = Hit(1, RID, position, 200, 30.0)
@@ -272,6 +276,28 @@ async def test_clips_from_before_the_pick_do_not_end_it():
         await pi.shazam("A5", taken_ago=20)
         await pi.shazam("A5", taken_ago=10)
         _held(pi, "A4")
+
+
+async def test_a_clip_that_straddles_the_pick_does_not_count_against_it():
+    """A clip's name is when it ended; its first seconds are older."""
+    with _pi() as pi:
+        await pi.pick("A4")
+        pi.state.pick.picked_at = _now() - timedelta(seconds=CLIP_LENGTH_S - 1)
+        for _ in range(3):
+            await pi.shazam("A5", taken_ago=0)
+        _held(pi, "A4")
+        assert pi.state.pick.run == 0
+
+
+async def test_a_clip_that_starts_just_after_the_pick_counts():
+    with _pi() as pi:
+        await pi.pick("A4")
+        pi.state.pick.picked_at = _now() - timedelta(seconds=CLIP_LENGTH_S + 1.5)
+        await pi.shazam("A5", taken_ago=0)
+        assert pi.state.pick.run == 1
+        await pi.shazam("A5", taken_ago=0)
+        assert pi.state.pick is None
+        assert pi.shown["track_position"] == "A5"
 
 
 async def test_after_a_quiet_any_track_heard_twice_ends_the_pick(caplog):
