@@ -223,11 +223,18 @@ def test_a_change_to_the_song_before_it_joins_them_and_undo_parts_them():
     assert brief() == [("Kettle", [c]), ("Doorbell", [b]), ("Kettle", [a])]
 
 
-def test_a_line_changed_from_several_names_claims_none_of_them():
-    a, b = save(KETTLE, AT), save(DOORBELL, AT + 60)
-    cid = corrections.fix_plays([a, b], STAIRS)
+@pytest.mark.parametrize(("songs", "names"), [
+    ((KETTLE, DOORBELL, KETTLE), "Kettle and Doorbell"),
+    ((DOORBELL, KETTLE, FERRY), "Doorbell, Kettle and Night Ferry"),
+])
+def test_a_line_changed_from_several_names_says_them_all_in_order(songs, names):
+    ids = [save(s, AT + i * 60) for i, s in enumerate(songs)]
+    cid = corrections.fix_plays(ids, STAIRS)
     [line] = lines()
-    assert (line["was"], line["partly_was"], line["fix_id"]) == (None, None, cid)
+    assert (line["was"], line["partly_was"], line["fix_id"]) == (names, None, cid)
+    save(STAIRS, AT + len(songs) * 60)
+    [line] = lines()
+    assert (line["was"], line["partly_was"], line["fix_id"]) == (None, names, cid)
 
 
 def test_remove_then_undo(a_side):

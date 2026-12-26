@@ -73,11 +73,16 @@ def _group(plays: list[dict]) -> list[list[dict]]:
     return groups
 
 
+def _named(titles: list[str]) -> str | None:
+    """Each title once, in order: "A, B and C"."""
+    *others, last = dict.fromkeys(titles) or [None]
+    return f"{', '.join(others)} and {last}" if others else last
+
+
 def _line(plays: list[dict]) -> dict:
     first, last = plays[0], plays[-1]
     fixed = [p for p in plays if p["fix_id"] is not None]
-    old = {p["was_title"] for p in fixed if not p["removed"]}
-    was = old.pop() if len(old) == 1 else None
+    was = _named([p["was_title"] for p in fixed if not p["removed"]])
     whole = len(fixed) == len(plays)
     return {
         "play_ids": [p["id"] for p in plays],
