@@ -12,6 +12,7 @@ from nowplaying import control
 from nowplaying.history import corrections, queries
 from nowplaying.history import db as histdb
 from nowplaying.vinyl import fingerprint, promotion
+from nowplaying.vinyl.fingerprint import Hit
 from tests.test_fingerprint_by_correction import _wav
 from tests.test_pick_wiring import OTHER_RID, RID, _held, _pi
 
@@ -247,6 +248,64 @@ async def test_refusals():
             assert await pi.post(control.undo, bad, status=400) == {
                 "ok": False, "reason": "bad-request",
             }
+
+
+# ── A clip being recognized meanwhile ────────────────────────────────
+
+
+async def _scan(pi, position: str, meanwhile) -> bool:
+    """A fingerprint scan that hits ``position``, with ``meanwhile`` done
+    before it answers."""
+    async def look_up(*_a, **_kw):
+        await meanwhile()
+        return [Hit(1, RID, position, 200, 30.0)], b"wav"
+
+    with mock.patch.object(pi.orch, "_lookup_fingerprint_hit", new=look_up):
+        return await pi.orch._try_fingerprint_fallback(pi._clip(), "vinyl", -20.0)
+
+
+@pytest.mark.parametrize("before", ["A2", None])
+async def test_a_scan_running_when_undo_arrives_does_not_bring_the_track_back(before):
+    with _pi(fingerprints=True) as pi:
+        if before:
+            await pi.shazam(before)
+        await pi.pick("A4")
+        assert await _scan(pi, "A4", pi.undo) is True
+        assert pi.shown.get("track_position") == before
+        assert (pi.state.last_vinyl or {}).get("track_position") == before
+        assert pi.state.unmatched_streak == 0
+
+
+async def test_a_blind_scan_running_when_a_pick_comes_and_goes_is_dropped():
+    async def pick_and_undo():
+        await pi.pick("A4")
+        await pi.undo()
+
+    with _pi(fingerprints=True) as pi:
+        assert await _scan(pi, "A4", pick_and_undo) is True
+        assert pi.shown.get("title") is None
+        assert pi.state.last_vinyl is None
+
+
+async def test_a_clip_at_shazam_when_undo_arrives_is_shown_but_not_under_the_pick():
+    with _pi() as pi:
+        cid = await pi.pick("A4")
+
+        async def recognize(*_a, **_kw):
+            await pi.undo()
+            return {
+                "ts": "2026-12-26T11:50:00Z", "match_method": "shazam",
+                "release_id": RID, "artist": "They Might Be Giants",
+                "title": "Exquisite Dead Guy", "track_position": "A4",
+                "track_position_s": 20.0,
+            }
+
+        with mock.patch("recognize_proto.recognize", new=recognize):
+            await pi.orch.on_heartbeat(pi._clip(), -20.0)
+        assert corrections.get(cid)["undone_at"] is not None
+        assert (pi.shown["title"], pi.shown["match_method"]) == ("Exquisite Dead Guy", "shazam")
+        _save_plays(pi)
+        assert [r["match_method"] for r in queries.recent()] == ["shazam"]
 
 
 # ── A pick set aside ─────────────────────────────────────────────────
