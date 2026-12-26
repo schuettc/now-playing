@@ -11,7 +11,7 @@
  * and `guess.position` pointing at the same row (rare during
  * transitions), the row IS playing — the guess pointer is stale.
  */
-import type { NowPlaying } from '@/types';
+import type { IdentifyState, NowPlaying } from '@/types';
 
 export type TapRowState = 'current' | 'guess' | 'default';
 export type FlashState = 'idle' | 'just-tapped';
@@ -30,14 +30,21 @@ export function rowState(args: {
   return 'default';
 }
 
+/** The current row's dot has the pill's colour when there is something to
+ *  say about the track, and is green otherwise. */
+export function currentDot(identifyState: IdentifyState): string {
+  if (identifyState === 'picked') return 'var(--dot-user)';
+  if (identifyState === 'out-of-date') return 'var(--dot-wait)';
+  return 'var(--dot-ok)';
+}
+
 /**
  * Gate for whether `TracklistPanel` should render `TappableTrackRow`
  * (vinyl-locked) vs the plain informational `TrackRow` (streaming /
  * no lock).
  *
- * Tapping a streaming-source row has no meaning — there's no
- * `/api/pin-track` semantics for streaming metadata, which is owned
- * by Sonos.
+ * Tapping a streaming-source row has no meaning: only what a record
+ * plays can be corrected.
  */
 export function shouldUseTappable(
   payload: Pick<NowPlaying, 'source' | 'release_id'> | null | undefined,

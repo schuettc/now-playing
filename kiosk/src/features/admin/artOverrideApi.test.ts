@@ -1,3 +1,4 @@
+import { nowPlaying } from '@/fixtures/nowPlaying';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   artTargetOf,
@@ -71,10 +72,9 @@ describe('buildResetQuery', () => {
 
 describe('artTargetOf', () => {
   it('captures the album the picker was opened for', () => {
-    const opened = artTargetOf({
-      ts: 't', state: 'PLAYING', source: 'airplay',
-      artist: 'A', album: 'First', art_url: '/art-cache/a',
-    });
+    const opened = artTargetOf(nowPlaying({
+      source: 'airplay', artist: 'A', album: 'First', art_url: '/art-cache/a',
+    }));
     expect(opened).toEqual({
       releaseId: undefined, artist: 'A', album: 'First', currentArtUrl: '/art-cache/a',
     });

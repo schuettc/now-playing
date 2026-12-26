@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest';
+import { nowPlaying } from '@/fixtures/nowPlaying';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { albumContextKey, useStore } from './useStore';
 
 describe('albumContextKey', () => {
@@ -43,16 +44,32 @@ describe('lastRecognizedAt', () => {
   it('is not stamped by a payload that identifies nothing', () => {
     useStore.setState({ payload: null, lastRecognizedAt: null });
     // What the backend sends for a Sonos source with no track metadata.
-    useStore.getState().setPayload({
+    useStore.getState().setPayload(nowPlaying({
       ts: 't', state: 'PLAYING', source: 'airplay',
       title: null, artist: null, album: null, art_url: null,
-    });
+    }));
     expect(useStore.getState().lastRecognizedAt).toBeNull();
   });
 
   it('is stamped when a title first appears', () => {
     useStore.setState({ payload: null, lastRecognizedAt: null });
-    useStore.getState().setPayload({ ts: 't', state: 'PLAYING', source: 'airplay', title: 'X' });
+    useStore.getState().setPayload(nowPlaying({ source: 'airplay', title: 'X' }));
     expect(useStore.getState().lastRecognizedAt).not.toBeNull();
+  });
+});
+
+describe('showUndone', () => {
+  afterEach(() => vi.useRealTimers());
+
+  it('lasts ten seconds from the latest undo', () => {
+    vi.useFakeTimers();
+    const undone = () => useStore.getState().undoneId;
+    useStore.getState().showUndone(7);
+    vi.advanceTimersByTime(6_000);
+    useStore.getState().showUndone(8);
+    vi.advanceTimersByTime(9_999);
+    expect(undone()).toBe(8);
+    vi.advanceTimersByTime(1);
+    expect(undone()).toBeNull();
   });
 });

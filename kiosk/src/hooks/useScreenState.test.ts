@@ -1,13 +1,8 @@
+import { nowPlaying } from '@/fixtures/nowPlaying';
 import { describe, expect, it } from 'vitest';
-import type { NowPlaying } from '@/types';
 import { deriveScreenState, isVinylNeedsId, showsVinylOverlay } from './useScreenState';
 
-const base = (over: Partial<NowPlaying> = {}): NowPlaying => ({
-  ts: '2026-05-15T00:00:00Z',
-  state: 'PLAYING',
-  source: 'vinyl',
-  ...over,
-});
+const base = nowPlaying;
 
 describe('deriveScreenState', () => {
   it('returns idle when no payload', () => {
@@ -114,16 +109,6 @@ describe('deriveScreenState', () => {
     const data = base({
       source: 'streaming',
       state: 'PAUSED_PLAYBACK',
-      title: 'Song',
-    });
-    const s = deriveScreenState(data);
-    expect(s).toMatchObject({ kind: 'track', isPaused: true });
-  });
-
-  it('marks streaming PAUSED as paused', () => {
-    const data = base({
-      source: 'streaming',
-      state: 'PAUSED',
       title: 'Song',
     });
     const s = deriveScreenState(data);

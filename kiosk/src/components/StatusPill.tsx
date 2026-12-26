@@ -1,7 +1,9 @@
-import type { IdentifyState, Source } from '@/types';
+import { useNow } from '@/hooks/useNow';
+import { minutesSinceMatch } from '@/lib/lastMatch';
+import type { IdentifyState, NowPlaying, Source } from '@/types';
 
 interface Props {
-  source: Source;
+  data: NowPlaying;
   identifyState: IdentifyState;
   /** When provided, the pill renders as a button with a trailing
       "Something wrong?" segment and becomes the picker entry point. */
@@ -29,8 +31,7 @@ function sourceLabelFor(source: Source): string {
 }
 
 /**
- * Map (source, identifyState) to the pill's five canonical content
- * shapes per the design spec.
+ * Map the identify state to what the pill says.
  *
  * Anatomy (per design Surface 4): dot (color = across-the-room read)
  * + source label · state qualifier + separator + mono sub (up-close).
@@ -49,8 +50,6 @@ type StateEntry = {
   /** When set, suffix this onto the source-derived label
       (e.g. `VINYL` + ` · BEST GUESS`). */
   labelSuffix?: string;
-  /** When set, replace the source-derived label entirely. */
-  fullLabel?: string;
 };
 
 const STATE_LOOKUP: Record<IdentifyState, StateEntry> = {
@@ -78,11 +77,15 @@ const STATE_LOOKUP: Record<IdentifyState, StateEntry> = {
     dot: 'var(--dot-wait)',
     pulse: true,
   },
-  'user-pinned': {
-    sub: 'learning…',
+  'picked': {
+    sub: 'Picked by you',
     dot: 'var(--dot-user)',
     pulse: false,
-    fullLabel: 'JUST CONFIRMED',
+  },
+  'out-of-date': {
+    sub: '', // says how long ago; see `outOfDateSub`
+    dot: 'var(--dot-wait)',
+    pulse: false,
   },
   'needs-id': {
     sub: 'Unknown · help identify',
@@ -91,28 +94,34 @@ const STATE_LOOKUP: Record<IdentifyState, StateEntry> = {
   },
 };
 
+function outOfDateSub(data: Pick<NowPlaying, 'last_recognized_at'>, nowMs: number): string {
+  const minutes = minutesSinceMatch(data, nowMs);
+  return minutes === null ? 'Nothing recognized yet' : `Last matched ${minutes} min ago`;
+}
+
 // Exported for unit-testing the state-to-content table without
 // React-render dependencies. Consumers should prefer rendering
 // `<StatusPill />` directly.
 export function pillContent(
-  source: Source,
+  data: Pick<NowPlaying, 'source' | 'last_recognized_at'>,
   identifyState: IdentifyState,
+  nowMs: number,
 ): PillContent {
+  const { source } = data;
   const entry = STATE_LOOKUP[identifyState];
-  const baseLabel = sourceLabelFor(source);
-  const label = entry.fullLabel ?? `${baseLabel}${entry.labelSuffix ?? ''}`;
+  const label = `${sourceLabelFor(source)}${entry.labelSuffix ?? ''}`;
+  const said = identifyState === 'out-of-date' ? outOfDateSub(data, nowMs) : entry.sub;
   // For non-vinyl sources, suppress the vinyl-cascade method label
-  // (Shazam/Fingerprint/learning…/help identify). The kiosk doesn't
+  // (Shazam/Fingerprint/help identify). The kiosk doesn't
   // run the cascade for AirPlay or streaming — Sonos provides the
   // metadata directly, so claiming "Shazam · matched" is misleading.
   // Vinyl keeps the full label.
-  const sub = source === 'vinyl' ? entry.sub : '';
+  const sub = source === 'vinyl' ? said : '';
   return { label, sub, dot: entry.dot, pulse: entry.pulse };
 }
 
 /**
- * Unified source-and-confidence chip. Five identify states; only
- * `awaiting-confirm` animates.
+ * Unified source-and-confidence chip.
  *
  * Position: anchored by the parent (`StatusOverlay` puts it at
  * top:32, right:40 of the stage). Pill itself is intrinsically
@@ -121,8 +130,9 @@ export function pillContent(
  * See docs/features/confirmed-fingerprint-coverage/design-output/
  * README.md § "Surface 4 — Unified StatusPill".
  */
-export function StatusPill({ source, identifyState, onTap }: Props) {
-  const content = pillContent(source, identifyState);
+export function StatusPill({ data, identifyState, onTap }: Props) {
+  const nowMs = useNow(identifyState === 'out-of-date');
+  const content = pillContent(data, identifyState, nowMs);
   const isInteractive = typeof onTap === 'function';
   const className =
     'flex min-h-[44px] items-center gap-3 rounded-full px-4 py-2 backdrop-blur-md text-left' +

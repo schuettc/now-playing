@@ -1,5 +1,7 @@
 import { useCallback, useState } from 'react';
 import { useLocation } from 'wouter';
+import { refusalText } from '@/components/feedback/inlineErrorHelpers';
+import { sayPlaying, type CorrectResult } from '@/lib/correct';
 import type { SearchResponse } from './types';
 
 const POST_SUBMIT_REDIRECT_MS = 1500;
@@ -24,37 +26,26 @@ export interface PostIdentifyArgs {
 }
 
 /**
- * Pure async POST to `/api/identify`. Extracted from `useSubmit` so the
+ * Say which track is playing. Extracted from `useSubmit` so the
  * success/failure branching — including the `onPickSuccess` callback
  * that guards `pickedRef` — can be unit-tested without a React renderer.
  *
- * Returns `{ ok: true }` on success and `{ ok: false, error }` on failure
- * (non-ok HTTP status or thrown network error).
+ * Returns what `sayPlaying` does.
  */
 export async function postIdentify({
   releaseId,
   trackPosition,
   showToast,
   onPickSuccess,
-}: PostIdentifyArgs): Promise<{ ok: true } | { ok: false; error: string }> {
-  try {
-    const r = await fetch('/api/identify', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        release_id: releaseId,
-        track_position: trackPosition,
-      }),
-    });
-    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+}: PostIdentifyArgs): Promise<CorrectResult> {
+  const result = await sayPlaying(releaseId, trackPosition);
+  if (result.ok) {
     onPickSuccess?.();
     showToast(`Set as playing · ${trackPosition}`);
-    return { ok: true };
-  } catch (e) {
-    const msg = e instanceof Error ? e.message : String(e);
-    showToast(`Failed: ${msg}`, true);
-    return { ok: false, error: msg };
+  } else {
+    showToast(`Not set: ${refusalText(result.reason)}`, true);
   }
+  return result;
 }
 
 /**

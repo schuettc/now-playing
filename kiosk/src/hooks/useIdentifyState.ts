@@ -1,235 +1,82 @@
 /**
- * Derive the unified IdentifyState for the StatusPill + behavior triggers.
+ * How sure the screen is of what it shows (`IdentifyState`), and the row the
+ * user has just tapped.
  *
- * Two state axes are orthogonal in this kiosk:
- *  - ScreenState (`useScreenState`) — which top-level surface to render.
- *  - IdentifyState (this hook) — confidence/source label for the pill +
- *    triggers for GuessConfirm / TappableTrackRow visual states.
- *
- * The transient `user-pinned` state is client-only: set on a local tap
- * (`pin(releaseId)`) and held for `MOTION.pinGraduationMs` (50s — matches
- * Feature A's cohort fill time of cap=10 × ~5s heartbeat). When the
- * timer elapses, derivation flips to `confirmed-local`.
- *
- * The transient `identifying` state is client-only: started automatically
- * when a vinyl source has no recognition for the first time (or a new
- * session begins). Held for `MOTION.identifyingTimeoutMs` (45s — covers
- * ~3 heartbeats, enough for blind fingerprint discovery to converge).
- * After 45s without recognition, derivation falls through to `needs-id`.
- *
- * Backend-override semantics:
- *  - A confirmed match for the SAME track_position as the pin flips
- *    immediately (system caught up early).
- *  - A confirmed match for a DIFFERENT track_position is ignored
- *    while the pin holds (user assertion outranks a contradicting
- *    auto-recognition until TTL).
- *  - An album-level change (release_id differs from the pin's) drops
- *    the pin overlay; we use payload-derived state for the new album.
- *
- * See docs/features/identify-confirm-first-ux/.
- * See docs/features/kiosk-identifying-state/.
+ * The state is the feed's: who named the song, a pick, a guess, or that the
+ * screen may be out of date. Only two things are this browser's own:
+ *  - a tapped row lights at once, until the feed answers with the pick;
+ *  - a record nothing has been recognized on is `identifying` for
+ *    `MOTION.identifyingTimeoutMs`, then `needs-id`.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { IdentifyState, NowPlaying } from '@/types';
 import { MOTION } from '@/lib/motion';
+import { useStore } from '@/store/useStore';
+import type { IdentifyState, MatchMethod, NowPlaying } from '@/types';
 
-const CONFIRMED_SHAZAM_METHODS: Array<NowPlaying['match_method']> = [
-  'shazam',
-  'sonos-didl',
-  'sonos-polled',
-];
+const STATE_OF_METHOD: Partial<Record<MatchMethod, IdentifyState>> = {
+  shazam: 'confirmed-shazam',
+  'sonos-didl': 'confirmed-shazam',
+  'sonos-polled': 'confirmed-shazam',
+  fingerprint: 'confirmed-local',
+  'user-identified': 'picked',
+  'user-selected': 'picked',
+};
 
-// User-confirmed methods (via /api/identify search flow or
-// /api/pin-track locked-album fast path). Treated as `confirmed-local`
-// for pill purposes — the user vouched for the identity and Feature
-// A is in the process of writing fingerprints behind it.
-const CONFIRMED_USER_METHODS: Array<NowPlaying['match_method']> = [
-  'user-identified',
-  'user-selected',
-];
-
-interface MethodFlags {
-  /** System-driven Shazam-class match (shazam, sonos-didl, sonos-polled). */
-  shazam: boolean;
-  /** System-driven local match (fingerprint). Excludes user-identified
-      so a backend pin acknowledgment doesn't masquerade as Feature A
-      having caught up early. */
-  systemLocal: boolean;
-  /** Any "this identity is confirmed" method (system OR user). */
-  anyConfirmed: boolean;
+function stateOfMethod(payload: NowPlaying): IdentifyState | undefined {
+  return payload.match_method ? STATE_OF_METHOD[payload.match_method] : undefined;
 }
 
-function classifyMethod(method: NowPlaying['match_method']): MethodFlags {
-  if (method === undefined) {
-    return { shazam: false, systemLocal: false, anyConfirmed: false };
-  }
-  if (CONFIRMED_SHAZAM_METHODS.includes(method)) {
-    return { shazam: true, systemLocal: false, anyConfirmed: true };
-  }
-  if (method === 'fingerprint') {
-    return { shazam: false, systemLocal: true, anyConfirmed: true };
-  }
-  if (CONFIRMED_USER_METHODS.includes(method)) {
-    return { shazam: false, systemLocal: false, anyConfirmed: true };
-  }
-  return { shazam: false, systemLocal: false, anyConfirmed: false };
-}
-
-function pinReleaseMatches(
-  pinReleaseId: number | null, payload: NowPlaying,
-): boolean {
-  return pinReleaseId !== null && payload.release_id === pinReleaseId;
-}
-
-/**
- * Returns true while the identifying soft-window is still open.
- * Used in both the null-payload early-exit and `deriveWithoutPin` so
- * the two check-sites cannot drift independently.
- */
-function inIdentifyingWindow(
-  identifyingStartedAtMs: number | null,
-  nowMs: number,
-): boolean {
-  return (
+/** Nothing recognized: soft for a while, then loud. */
+function unrecognized(identifyingStartedAtMs: number | null, nowMs: number): IdentifyState {
+  const trying =
     identifyingStartedAtMs !== null &&
-    nowMs - identifyingStartedAtMs < MOTION.identifyingTimeoutMs
-  );
+    nowMs - identifyingStartedAtMs < MOTION.identifyingTimeoutMs;
+  return trying ? 'identifying' : 'needs-id';
 }
 
-function deriveWithoutPin(
-  payload: NowPlaying,
-  flags: MethodFlags,
-  identifyingStartedAtMs: number | null,
-  nowMs: number,
-): IdentifyState {
-  if (flags.shazam) return 'confirmed-shazam';
-  if (flags.systemLocal) return 'confirmed-local';
-  if (flags.anyConfirmed) return 'confirmed-local'; // user-identified/user-selected
-  // The backend's `confirmable` flag (epic consolidate-guess-confidence-lifetime)
-  // decides whether this guess warrants a confirm prompt — the kiosk no longer
-  // re-derives it. Treat a missing flag as confirmable (legacy payloads).
-  if (payload.guess && payload.guess.confirmable !== false) return 'awaiting-confirm';
-  // No recognition yet. If the identifying timer is still running, show
-  // `identifying` instead of the loud `needs-id` failure state. After the
-  // timeout elapses, fall through to `needs-id`.
-  if (inIdentifyingWindow(identifyingStartedAtMs, nowMs)) {
-    return 'identifying';
-  }
-  return 'needs-id';
-}
-
-function deriveWithinPinWindow(
-  payload: NowPlaying, flags: MethodFlags, pinPosition: string | null,
-): IdentifyState {
-  // System caught up early at the same position → flip immediately.
-  // ONLY system-driven methods qualify (user-identified is the
-  // backend acknowledging our own pin and shouldn't count).
-  if ((flags.shazam || flags.systemLocal) && payload.track_position === pinPosition) {
-    return flags.shazam ? 'confirmed-shazam' : 'confirmed-local';
-  }
-  return 'user-pinned';
-}
-
-function deriveAfterPinGraduation(
-  payload: NowPlaying, flags: MethodFlags, pinPosition: string | null,
-): IdentifyState {
-  // Pin's 50s window elapsed. Trust the pinned identity — Feature
-  // A is expected to have written refs by now — but ONLY while the
-  // kiosk's view of "what's playing" still matches the pin's
-  // assertion. If the user lifted the needle and the payload now
-  // shows a different track on the same album, fall through to
-  // standard payload-based derivation. (impl-review-3 fix.)
-  if (flags.shazam) return 'confirmed-shazam';
-  if (payload.track_position === pinPosition) return 'confirmed-local';
-  // Note: fall-through here does NOT pass identifyingStartedAtMs because
-  // a post-pin-graduation fallback means we were confirmed for 50s — the
-  // identifying timer is irrelevant (a new session would re-arm it).
-  return deriveWithoutPin(payload, flags, null, 0);
-}
-
-/**
- * Pure derivation — no React state. Exported for unit testing.
- *
- * State transitions:
- *  - No pin, no payload, identifying timer active → identifying
- *  - No pin, no payload, timer elapsed (or null) → needs-id
- *  - No pin, with payload → deriveWithoutPin (standard mapping)
- *    - If no recognition AND identifying timer active → `identifying`
- *    - If no recognition AND timer elapsed (or null) → `needs-id`
- *  - Pin set, album changed → deriveWithoutPin (pin invalidated)
- *  - Pin set, within 50s → user-pinned UNLESS system caught up at
- *    the same position (shazam/fingerprint, NOT user-identified)
- *  - Pin set, past 50s → confirmed-local (or confirmed-shazam if
- *    Shazam landed). Never falls back to needs-id while the pin's
- *    album is still locked.
- */
+/** Pure derivation. With no payload yet (connecting, or a reconnect) a
+ *  running timer keeps the soft state. */
 export function deriveIdentifyState(
   payload: NowPlaying | null,
-  pinAtMs: number | null,
-  pinReleaseId: number | null,
-  pinPosition: string | null,
   nowMs: number,
   identifyingStartedAtMs: number | null,
 ): IdentifyState {
-  if (!payload) {
-    // No payload yet (WS connecting, or transient reconnect gap).
-    // If the identifying timer was already armed (e.g. we saw vinyl +
-    // no-recognition before the gap), keep the soft UI rather than
-    // flashing the loud `needs-id` failure screen for one render.
-    return inIdentifyingWindow(identifyingStartedAtMs, nowMs) ? 'identifying' : 'needs-id';
-  }
-  const flags = classifyMethod(payload.match_method);
-
-  // No pin set at all (or pin's album changed under us).
-  if (pinAtMs === null || !pinReleaseMatches(pinReleaseId, payload)) {
-    return deriveWithoutPin(payload, flags, identifyingStartedAtMs, nowMs);
-  }
-
-  if (nowMs - pinAtMs < MOTION.pinGraduationMs) {
-    return deriveWithinPinWindow(payload, flags, pinPosition);
-  }
-  return deriveAfterPinGraduation(payload, flags, pinPosition);
+  if (!payload) return unrecognized(identifyingStartedAtMs, nowMs);
+  const named = stateOfMethod(payload);
+  // The server says whether a guess is worth asking about.
+  if (!named && payload.guess?.confirmable) return 'awaiting-confirm';
+  if (payload.out_of_date) return 'out-of-date';
+  if (payload.pick) return 'picked';
+  return named ?? unrecognized(identifyingStartedAtMs, nowMs);
 }
 
-/**
- * True once a graduated pin no longer describes what is playing: the
- * payload shows another record or another track. The hook then clears
- * the pin, so a later play of the same track is judged on its own
- * payload instead of an old tap. Inside the 50s window the pin holds
- * regardless (see the backend-override semantics above).
- */
-export function pinOutlived(
-  payload: NowPlaying | null,
-  pinAtMs: number | null,
-  pinReleaseId: number | null,
-  pinPosition: string | null,
-  nowMs: number,
-): boolean {
-  if (payload === null || pinAtMs === null) return false;
-  if (nowMs - pinAtMs < MOTION.pinGraduationMs) return false;
-  return !pinReleaseMatches(pinReleaseId, payload) || payload.track_position !== pinPosition;
+/** A row tapped here, and the pick the feed had then. */
+export interface Tap {
+  releaseId: number;
+  position: string;
+  pickBefore: number | null;
+}
+
+/** True once the feed shows a pick made since the tap: this one, or a later
+ *  one made anywhere. */
+export function tapAnswered(payload: NowPlaying | null, tap: Tap): boolean {
+  return payload?.pick != null && payload.pick.id !== tap.pickBefore;
+}
+
+/** The position whose row is lit. */
+export function currentPosition(payload: NowPlaying | null, tap: Tap | null): string | null {
+  const waiting =
+    tap !== null && payload?.release_id === tap.releaseId && !tapAnswered(payload, tap);
+  return waiting ? tap.position : payload?.track_position ?? null;
 }
 
 export interface UseIdentifyState {
   identifyState: IdentifyState;
-  /**
-   * Track position the user most recently pinned, or null when no
-   * pin is currently active (`identifyState !== 'user-pinned'`).
-   * Surfaces from the hook's internal `pinPositionRef` so deep-tree
-   * consumers (e.g. `TappableTrackRow`) can identify which row
-   * owns the optimistic highlight without prop-drilling.
-   */
-  pinPosition: string | null;
-  /**
-   * Mark a local pin tap. Starts the 50s `user-pinned → confirmed-local`
-   * graduation timer scoped to `(releaseId, position)`.
-   */
-  pin: (releaseId: number, position: string) => void;
-  /**
-   * Clear the pin overlay (e.g. on 4xx revert from /api/pin-track).
-   * Restores derivation to pure payload-based state.
-   */
-  clearPin: () => void;
+  /** The tapped row the feed hasn't answered yet, or null. */
+  tapped: Tap | null;
+  tap: (releaseId: number, position: string) => void;
+  /** The tap was refused. */
+  clearTap: () => void;
 }
 
 /**
@@ -255,42 +102,21 @@ export interface UseIdentifyState {
  */
 function vinylUnrecognizedSessionKey(payload: NowPlaying | null): string | null {
   if (!payload || payload.source !== 'vinyl') return null;
-  const flags = classifyMethod(payload.match_method);
-  const hasRecognition = flags.anyConfirmed || !!payload.guess;
-  if (hasRecognition) return null;
+  if (stateOfMethod(payload) || payload.guess) return null;
   return `${payload.release_id ?? 'no-release'}`;
 }
 
 export function useIdentifyState(payload: NowPlaying | null): UseIdentifyState {
-  const [pinAtMs, setPinAtMs] = useState<number | null>(null);
-  const pinReleaseIdRef = useRef<number | null>(null);
-  const pinPositionRef = useRef<string | null>(null);
-  // Tick state to drive re-renders when the 50s pin timer elapses.
+  const [tapped, setTapped] = useState<Tap | null>(null);
+  // Drives a render when the identifying timer runs out.
   const [, setTick] = useState(0);
 
   // `identifying` timer — useState (not a ref) so the component re-renders
   // when the timer is first set (pill flips from nothing to `identifying`).
-  // This mirrors the `pinAtMs` pattern: state changes trigger renders.
   const [identifyingStartedAtMs, setIdentifyingStartedAtMs] = useState<number | null>(null);
 
   // Track the last seen vinyl session key to detect new record drops.
   const prevSessionKeyRef = useRef<string | null>(null);
-
-  // Schedule a one-shot tick when the 50s pin window is about to
-  // expire so derivation recomputes (flips to confirmed-local via
-  // deriveAfterPinGraduation) without waiting for the next WS
-  // payload. pinAtMs is NOT cleared here — keeping it set lets
-  // deriveAfterPinGraduation hold confirmed-local after the timer,
-  // never reverting to needs-id while the pinned track is still what
-  // the payload shows. The pin ends on clearPin (explicit) or once
-  // `pinOutlived` sees the payload move on (effect below).
-  useEffect(() => {
-    if (pinAtMs === null) return;
-    const remaining = MOTION.pinGraduationMs - (Date.now() - pinAtMs);
-    if (remaining <= 0) return; // Already past graduation; nothing to schedule.
-    const t = setTimeout(() => setTick((n) => n + 1), remaining);
-    return () => clearTimeout(t);
-  }, [pinAtMs]);
 
   // Manage the `identifying` timer:
   //  1. When a new unrecognized vinyl album session begins (session key
@@ -354,41 +180,27 @@ export function useIdentifyState(payload: NowPlaying | null): UseIdentifyState {
     return () => clearTimeout(t);
   }, [identifyingStartedAtMs]);
 
-  const pin = useCallback((releaseId: number, position: string) => {
-    pinReleaseIdRef.current = releaseId;
-    pinPositionRef.current = position;
-    setPinAtMs(Date.now());
+  const tap = useCallback((releaseId: number, position: string) => {
+    setTapped({
+      releaseId,
+      position,
+      pickBefore: useStore.getState().payload?.pick?.id ?? null,
+    });
   }, []);
+  const clearTap = useCallback(() => setTapped(null), []);
 
-  const clearPin = useCallback(() => {
-    pinReleaseIdRef.current = null;
-    pinPositionRef.current = null;
-    setPinAtMs(null);
-  }, []);
-
-  // Checked after every render: the graduation tick and each new payload
-  // both re-render, and those are the two moments a pin can become stale.
+  // Let go of a tap once it is answered, or if the answer never comes.
+  const answered = tapped !== null && tapAnswered(payload, tapped);
   useEffect(() => {
-    if (pinOutlived(payload, pinAtMs, pinReleaseIdRef.current, pinPositionRef.current, Date.now())) {
-      clearPin();
-    }
-  });
+    if (tapped === null) return;
+    const t = setTimeout(clearTap, answered ? 0 : MOTION.tapUnansweredMs);
+    return () => clearTimeout(t);
+  }, [tapped, answered, clearTap]);
 
-  const identifyState = deriveIdentifyState(
-    payload,
-    pinAtMs,
-    pinReleaseIdRef.current,
-    pinPositionRef.current,
-    Date.now(),
-    identifyingStartedAtMs,
-  );
-
-  // Expose pinPosition only while a pin is actually active — past
-  // graduation or clearPin the ref still holds the value, but it's
-  // semantically stale. Callers (TappableTrackRow) only care about
-  // the position during the user-pinned visual, so we gate on it.
-  const pinPosition =
-    identifyState === 'user-pinned' ? pinPositionRef.current : null;
-
-  return { identifyState, pinPosition, pin, clearPin };
+  return {
+    identifyState: deriveIdentifyState(payload, Date.now(), identifyingStartedAtMs),
+    tapped: answered ? null : tapped,
+    tap,
+    clearTap,
+  };
 }

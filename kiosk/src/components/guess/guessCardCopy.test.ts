@@ -8,6 +8,8 @@ const baseGuess: Guess = {
   title: 'Blank',
   confidence: 'medium',
   source: 'heuristic',
+  expires_in_s: null,
+  confirmable: true,
 };
 
 describe('guessCardCopy', () => {
@@ -38,6 +40,5 @@ describe('guessLifetimeMs', () => {
 
   it('is the fixed 60s window only when the backend sends no lifetime', () => {
     expect(guessLifetimeMs({ expires_in_s: null })).toBe(60_000);
-    expect(guessLifetimeMs({})).toBe(60_000);
   });
 });

@@ -6,10 +6,8 @@ import { inlineErrorCaption } from './inlineErrorHelpers';
 
 /**
  * Transient error strip anchored under the top-right StatusPill
- * cluster (`top: 88px`, `right: 40px`). Briefly surfaces a
- * `/api/pin-track` or `/control/select-release` 4xx / timeout /
- * network failure, then auto-dismisses after `MOTION.inlineErrorMs`
- * (6s).
+ * cluster (`top: 88px`, `right: 40px`). Briefly says why a correction
+ * was refused, then goes away after `MOTION.inlineErrorMs` (6s).
  *
  * Mounted always; gates on `state.pinErrorReason !== null`.
  * `usePinTrack` sets the slice on failure; this component clears

@@ -1,8 +1,8 @@
+import { nowPlaying } from '@/fixtures/nowPlaying';
 import { describe, expect, it } from 'vitest';
 import { artIdentityOf } from './art';
-import type { NowPlaying } from '@/types';
 
-const base: NowPlaying = { ts: 't', state: 'PLAYING', source: 'vinyl' };
+const base = nowPlaying({ ts: 't' });
 
 describe('artIdentityOf', () => {
   it('does not treat a null release_id as a release', () => {

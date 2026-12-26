@@ -278,7 +278,12 @@
       "type": "object",
       "additionalProperties": false,
       "required": [
-        "position"
+        "position",
+        "title",
+        "confidence",
+        "source",
+        "expires_in_s",
+        "confirmable"
       ],
       "properties": {
         "position": {
@@ -345,10 +350,7 @@
       ],
       "properties": {
         "position": {
-          "type": [
-            "string",
-            "null"
-          ]
+          "type": "string"
         },
         "side": {
           "type": [
@@ -357,10 +359,7 @@
           ]
         },
         "title": {
-          "type": [
-            "string",
-            "null"
-          ]
+          "type": "string"
         },
         "clean_title": {
           "type": [

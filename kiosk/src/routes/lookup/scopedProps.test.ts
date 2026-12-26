@@ -1,3 +1,4 @@
+import { nowPlaying } from '@/fixtures/nowPlaying';
 import { describe, expect, it } from 'vitest';
 import type { NowPlaying, TracklistItem } from '@/types';
 import { pickScopedProps } from './scopedProps';
@@ -7,11 +8,7 @@ const tracks: TracklistItem[] = [
   { position: 'A2', side: 'A', title: 'Two', duration_seconds: 200 },
 ];
 
-const base: NowPlaying = {
-  ts: '2026-01-01T00:00:00Z',
-  state: 'PLAYING',
-  source: 'vinyl',
-};
+const base = nowPlaying({ source: 'vinyl' });
 
 function payloadFor(release_id: number): NowPlaying {
   return {
@@ -19,7 +16,7 @@ function payloadFor(release_id: number): NowPlaying {
     release_id,
     track_position: 'A1',
     tracklist: tracks,
-    guess: { position: 'A2', title: 'Two', confidence: 'low', source: 'heuristic' },
+    guess: { position: 'A2', title: 'Two', confidence: 'low', source: 'heuristic', expires_in_s: null, confirmable: true },
   };
 }
 

@@ -5,7 +5,7 @@ export type SomethingWrongRowKind =
   | 'wrong-album'
   | 'wrong-song'
   | 'change-art'
-  | 'clear-fingerprints';
+  | 'forget';
 
 export interface SomethingWrongRow {
   kind: SomethingWrongRowKind;
@@ -30,7 +30,7 @@ const TEMPLATES: Record<SomethingWrongRowKind, Omit<SomethingWrongRow, 'kind'>> 
     label: 'Change album art',
     hint: 'Pick from Discogs master, alternate pressings, or Cover Art Archive.',
   },
-  'clear-fingerprints': {
+  forget: {
     label: 'Forget what I taught the system here',
     hint: 'Delete the fingerprints learned for this track. It will re-learn next time you play it.',
   },
@@ -84,13 +84,13 @@ export function buildSomethingWrongRows(
   if (hasArtTarget) {
     out.push({ kind: 'change-art', ...TEMPLATES['change-art'] });
   }
-  // Clear-fingerprints is destructive and recovery-shaped — surface
+  // Forgetting is destructive and recovery-shaped — surface
   // only when there's actually something to clear. The backend stamps
   // learned_fingerprint_count on every payload with a known
   // (release_id, track_position); missing or zero means no refs and
   // we hide the row.
   if ((data.learned_fingerprint_count ?? 0) > 0) {
-    out.push({ kind: 'clear-fingerprints', ...TEMPLATES['clear-fingerprints'] });
+    out.push({ kind: 'forget', ...TEMPLATES.forget });
   }
   return out;
 }

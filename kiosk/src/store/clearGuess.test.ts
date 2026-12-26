@@ -1,17 +1,10 @@
+import { nowPlaying } from '@/fixtures/nowPlaying';
 import { describe, expect, it } from 'vitest';
 import { useStore } from './useStore';
 import type { NowPlaying } from '@/types';
 
-function _np(overrides: Partial<NowPlaying> = {}): NowPlaying {
-  return {
-    ts: '2026-05-16T12:00:00Z',
-    state: 'PLAYING',
-    source: 'vinyl',
-    release_id: 100,
-    track_position: 'A1',
-    ...overrides,
-  };
-}
+const _np = (overrides: Partial<NowPlaying> = {}) =>
+  nowPlaying({ release_id: 100, track_position: 'A1', ...overrides });
 
 describe('clearGuess action', () => {
   it('is a no-op when payload is null', () => {
@@ -34,12 +27,14 @@ describe('clearGuess action', () => {
         title: 'X',
         confidence: 'high',
         source: 'llm',
+        expires_in_s: null,
+        confirmable: true,
       },
     });
     useStore.setState({ payload });
     useStore.getState().clearGuess();
     const next = useStore.getState().payload!;
-    expect(next.guess).toBeUndefined();
+    expect(next.guess).toBeNull();
     expect(next.release_id).toBe(100);
     expect(next.track_position).toBe('A1');
   });

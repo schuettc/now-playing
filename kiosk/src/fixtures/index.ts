@@ -1,11 +1,12 @@
 import type { NowPlaying } from '@/types';
+import { nowPlaying } from './nowPlaying';
 
 const FAILURE_ART = '/fixtures/fantastic-planet.svg';
 const RADIOHEAD_ART = '/fixtures/in-rainbows.svg';
 const AFGHAN_WHIGS_ART = '/fixtures/gentlemen.svg';
 
 export const fixtures = {
-  vinyl: {
+  vinyl: nowPlaying({
     ts: '2026-05-09T22:14:33Z',
     state: 'PLAYING',
     source: 'vinyl',
@@ -20,15 +21,14 @@ export const fixtures = {
     track_position: 'C13',
     side: 'C',
     match_method: 'shazam',
-    match_confidence: 142,
     tracklist: [
       { position: 'C11', side: 'C', title: 'Stuck on You', duration_seconds: 188 },
       { position: 'C12', side: 'C', title: 'Sergeant Politeness', duration_seconds: 200 },
       { position: 'C13', side: 'C', title: 'Heliotropic', duration_seconds: 247 },
       { position: 'C14', side: 'C', title: 'Pillowhead', duration_seconds: 271 },
     ],
-  },
-  streaming: {
+  }),
+  streaming: nowPlaying({
     ts: '2026-05-09T22:14:33Z',
     state: 'PLAYING',
     source: 'streaming',
@@ -38,8 +38,8 @@ export const fixtures = {
     year: 2007,
     art_url: RADIOHEAD_ART,
     match_method: 'sonos-didl',
-  },
-  shazam: {
+  }),
+  shazam: nowPlaying({
     ts: '2026-05-09T22:14:33Z',
     state: 'PLAYING',
     source: 'vinyl',
@@ -53,25 +53,25 @@ export const fixtures = {
     side: 'A',
     match_method: 'shazam',
     match_confidence: 'hit',
-  },
-  airplay: {
+  }),
+  airplay: nowPlaying({
     ts: '2026-05-09T22:14:33Z',
     state: 'PLAYING',
     source: 'airplay',
     device_name: "Court's iPhone",
     match_method: 'sonos-didl',
-  },
-  idle: {
+  }),
+  idle: nowPlaying({
     ts: '2026-05-09T22:14:33Z',
     state: 'STOPPED',
     source: 'unknown',
-  },
-  'needs-id': {
+  }),
+  'needs-id': nowPlaying({
     ts: '2026-05-11T16:09:50Z',
     state: 'NEEDS_ID',
     source: 'vinyl',
     match_method: 'unmatched',
-  },
+  }),
 } satisfies Record<string, NowPlaying>;
 
 export type FixtureKey = keyof typeof fixtures;

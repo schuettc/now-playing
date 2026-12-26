@@ -6,11 +6,7 @@ interface Props {
   data: NowPlaying;
   alternates: AlternateRelease[];
   onClose: () => void;
-  onSelect: (
-    release_id: number,
-    track_position?: string,
-    track_title?: string,
-  ) => void;
+  onSelect: (release_id: number) => void;
 }
 
 /**

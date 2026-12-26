@@ -2,10 +2,11 @@ import { useEffect, useRef } from 'react';
 import type { TracklistItem } from '@/types';
 import { useStore } from '@/store/useStore';
 import { useIdentifyContext } from '@/hooks/identifyContext';
+import { currentPosition, type UseIdentifyState } from '@/hooks/useIdentifyState';
 import { TrackRow } from '@/components/TrackRow';
 import { TappableTrackRow } from '@/components/tracklist/TappableTrackRow';
 import { computeTracklistVisibility } from '@/components/tracklistVisibility';
-import { shouldUseTappable } from '@/components/tracklist/tapState';
+import { currentDot, shouldUseTappable } from '@/components/tracklist/tapState';
 import { comparePosition } from '@/lib/positionSort';
 
 interface RowArgs {
@@ -16,6 +17,10 @@ interface RowArgs {
   guessPos: string | null | undefined;
   guessConfidence: 'high' | 'medium' | 'low' | null | undefined;
   peek: boolean;
+  /** Colour of the current row's dot. */
+  // Why: `PanelRow`'s spread passes it to the row, which the rule doesn't follow.
+  // fallow-ignore-next-line unused-component-prop
+  dot: string;
 }
 
 function TappableRow(p: RowArgs) {
@@ -29,6 +34,7 @@ function TappableRow(p: RowArgs) {
       guessPosition={p.guessPos ?? null}
       guessConfidence={p.guessConfidence ?? null}
       peek={p.peek}
+      dot={p.dot}
     />
   );
 }
@@ -172,18 +178,13 @@ function SideSection({ side, tracks, isPeekHeader, peekPositions, rowProps }: Si
 // fallow-ignore-next-line complexity
 function buildRowProps(
   payload: ReturnType<typeof useStore.getState>['payload'],
-  pinPosition: string | null,
+  { tapped, identifyState }: Pick<UseIdentifyState, 'tapped' | 'identifyState'>,
 ) {
-  // pinPosition (from useIdentifyContext) supersedes the canonical
-  // payload.track_position during the user-pinned optimistic window,
-  // so the highlight pill moves to the tapped row before the WS
-  // reconciliation arrives. impl-review-1 fix.
-  const effectiveCurrent =
-    pinPosition ?? payload?.track_position ?? undefined;
   return {
     useTappable: shouldUseTappable(payload),
     releaseId: payload?.release_id ?? undefined,
-    current: effectiveCurrent,
+    current: currentPosition(payload, tapped),
+    dot: currentDot(identifyState),
     guessPos: payload?.guess ? payload.guess.position : undefined,
     guessConfidence: payload?.guess ? payload.guess.confidence : undefined,
   } satisfies Omit<RowArgs, 'track' | 'peek'>;
@@ -205,10 +206,10 @@ function buildRowProps(
  */
 export function TracklistPanel() {
   const payload = useStore((s) => s.payload);
-  const { pinPosition } = useIdentifyContext();
+  const identify = useIdentifyContext();
   const tracks = payload && payload.tracklist;
 
-  const rowProps = buildRowProps(payload, pinPosition);
+  const rowProps = buildRowProps(payload, identify);
   const scrollRef = useScrollToCurrent(rowProps.releaseId, rowProps.current);
 
   if (!tracks || tracks.length === 0) return null;

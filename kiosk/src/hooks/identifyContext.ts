@@ -1,11 +1,11 @@
 /**
  * Context provider so deep-tree confirm-first surfaces (GuessConfirm,
  * TappableTrackRow, LookupView's scoped tracklist) can reach
- * `useIdentifyState`'s `pin()` / `clearPin()` actions without
+ * `useIdentifyState`'s `tap()` / `clearTap()` actions without
  * threading them through every prop chain.
  *
  * Provider lives in `App.tsx` wrapping the entire `<Switch>` (lifted
- * in D-4 so the pin lifecycle survives route transitions between
+ * so a tap survives route transitions between
  * `/`, `/lookup`, and `/identify`). Consumers throw if used outside.
  */
 import { createContext, useContext } from 'react';

@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { MOTION } from '@/lib/motion';
 import type { AlbumStats, NowPlaying } from '@/types';
 
 /**
@@ -137,14 +138,14 @@ interface KioskStore {
    */
   lastRecognizedAt: number | null;
   /**
-   * Last `/api/pin-track` failure reason (4xx body's `reason` field
-   * or `'timeout'` on AbortController fire). `InlineError` reads
-   * this slice and auto-dismisses after MOTION.inlineErrorMs.
-   * `usePinTrack` sets it on failure; consumers reset to null
-   * after rendering.
+   * Why the last correction was refused: the server's word, or `timeout` /
+   * `network`. `InlineError` shows it for MOTION.inlineErrorMs.
    */
   pinErrorReason: string | null;
   setPinErrorReason: (reason: string | null) => void;
+  /** The correction undone here within MOTION.undoneMs, or null. */
+  undoneId: number | null;
+  showUndone: (correctionId: number) => void;
   /** Optimistic clear of `payload.guess` after a reject/timeout. */
   clearGuess: () => void;
   /**
@@ -173,12 +174,12 @@ const initialState = {
   learningChipPulses: 0,
   lastRecognizedAt: null as number | null,
   pinErrorReason: null as string | null,
+  undoneId: null as number | null,
   expiredGuess: null as KioskStore['expiredGuess'],
 };
 
 function withoutGuess(p: NowPlaying): NowPlaying {
-  const { guess: _drop, ...rest } = p;
-  return rest as NowPlaying;
+  return { ...p, guess: null };
 }
 
 /**
@@ -293,6 +294,12 @@ export const useStore = create<KioskStore>((set, get) => ({
   pulseLearningChip: () =>
     set((s) => ({ learningChipPulses: s.learningChipPulses + 1 })),
   setPinErrorReason: (reason: string | null) => set({ pinErrorReason: reason }),
+  showUndone: (correctionId: number) => {
+    set({ undoneId: correctionId });
+    setTimeout(() => {
+      if (get().undoneId === correctionId) set({ undoneId: null });
+    }, MOTION.undoneMs);
+  },
   clearGuess: () =>
     set((s) => {
       if (!s.payload || !s.payload.guess) return s;

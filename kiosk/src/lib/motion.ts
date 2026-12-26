@@ -25,11 +25,12 @@ export const MOTION = {
   /** identifying → needs-id timeout. Covers ~3 heartbeats (3 × 15s),
       enough for blind fingerprint discovery to converge. Ms. */
   identifyingTimeoutMs: 45_000,
-  /** user-pinned → confirmed-local graduation. Matches Feature A's
-      cohort fill time (cap=10 × ~5s heartbeat). Ms. */
-  pinGraduationMs: 50_000,
-  /** /api/pin-track AbortController timeout, ms. */
-  pinTrackTimeoutMs: 5_000,
+  /** How long a correction waits for the server, ms. */
+  correctTimeoutMs: 5_000,
+  /** How long a tapped row stays lit when the feed never answers, ms. */
+  tapUnansweredMs: 8_000,
+  /** How long "Undone" shows, ms. */
+  undoneMs: 10_000,
   /** InlineError auto-dismiss, ms. */
   inlineErrorMs: 6_000,
 } as const;

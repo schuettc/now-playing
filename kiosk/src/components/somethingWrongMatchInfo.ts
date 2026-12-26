@@ -1,5 +1,7 @@
 import { pillContent } from './StatusPill';
-import type { IdentifyState, Source } from '@/types';
+import type { IdentifyState, NowPlaying } from '@/types';
+
+type Feed = Pick<NowPlaying, 'source' | 'last_recognized_at'>;
 
 export interface MatchInfo {
   /** Method label (e.g. `Shazam · matched`, `Fingerprint · remembered`). */
@@ -14,8 +16,8 @@ export interface MatchInfo {
  * Falls back to source label when the per-state sub is empty
  * (non-vinyl sources don't emit a method sub).
  */
-function methodLabelFor(source: Source, identifyState: IdentifyState): string {
-  const content = pillContent(source, identifyState);
+function methodLabelFor(data: Feed, identifyState: IdentifyState, nowMs: number): string {
+  const content = pillContent(data, identifyState, nowMs);
   return content.sub || content.label;
 }
 
@@ -42,13 +44,15 @@ export function formatRecognitionAgo(
 }
 
 export function buildMatchInfo(
-  source: Source,
+  data: Feed,
   identifyState: IdentifyState,
   recognizedAtMs: number | null,
   nowMs: number,
 ): MatchInfo {
   return {
-    method: methodLabelFor(source, identifyState),
-    agoLabel: formatRecognitionAgo(recognizedAtMs, nowMs) ?? '',
+    method: methodLabelFor(data, identifyState, nowMs),
+    // Out of date, the label itself says how long ago.
+    agoLabel: identifyState === 'out-of-date'
+      ? '' : formatRecognitionAgo(recognizedAtMs, nowMs) ?? '',
   };
 }

@@ -1,27 +1,22 @@
-/**
- * Map a `/api/pin-track` 4xx `reason` (or `timeout` / `network`, or
- * `select-release-failed` from the SomethingWrongPicker's alternates
- * flow) to a friendly mono-caps caption for the `InlineError` strip.
- *
- * Spec: docs/features/identify-confirm-first-ux/plan.md
- * § "Inline-error UX" (4xx reason table).
- */
+const TEXTS: Record<string, string> = {
+  'unknown-record': "that record isn't in your collection",
+  'unknown-track': "that track isn't on this record",
+  'unknown-correction': 'nothing to undo',
+  'nothing-to-undo': 'nothing to undo',
+  'already-undone': 'already undone',
+  'not-a-record': 'only while a record is playing',
+  'not-ready': 'still starting up — try again',
+  timeout: "couldn't reach the kiosk",
+  network: "couldn't reach the kiosk",
+};
+
+/** Why a correction was refused, from the server's word for it (or
+ *  `timeout` / `network` when there was no answer). */
+export function refusalText(reason: string): string {
+  return TEXTS[reason] ?? "that didn't work";
+}
+
+/** The same, as `InlineError` shows it. */
 export function inlineErrorCaption(reason: string): string {
-  switch (reason) {
-    case 'bad-request':
-      return '! couldn\'t pin (bad request)';
-    case 'no-album-locked':
-      return '! album lock changed — try again';
-    case 'release-id-mismatch':
-      return '! album changed — try again';
-    case 'position-not-in-tracklist':
-      return '! track not in this album';
-    case 'select-release-failed':
-      return '! couldn\'t switch album — try again';
-    case 'timeout':
-    case 'network':
-      return '! couldn\'t reach the kiosk';
-    default:
-      return '! couldn\'t pin';
-  }
+  return `! ${refusalText(reason)}`;
 }
