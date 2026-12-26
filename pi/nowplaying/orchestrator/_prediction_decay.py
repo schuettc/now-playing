@@ -1,6 +1,6 @@
 """State-decay helpers — when to clear stale last_vinyl state.
 
-Contains: _pick_still_holds, _check_state_decay, _timeline_is_held,
+Contains: _pick_still_holds, _end_pick_on_time, _check_state_decay, _timeline_is_held,
 _tick_side_timeline.
 """
 from __future__ import annotations
@@ -71,6 +71,16 @@ class _DecayMixin:
             pick.started_at.timestamp() + (pick.duration_s or 0)
         )
         return False
+
+    async def _end_pick_on_time(self) -> None:
+        """End a pick whose time is up when no heartbeat gets through to do
+        it, and go on to the side timeline's next track as a heartbeat does.
+        Without a timeline the song stays, for the next heartbeat."""
+        state = self.state
+        if state.pick is None or self._pick_still_holds():
+            return
+        if state.side_timeline is not None:
+            await self._tick_side_timeline("vinyl")
 
     async def _check_state_decay(
         self, audio_source_label: str, level_db: float,

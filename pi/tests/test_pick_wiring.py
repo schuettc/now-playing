@@ -17,6 +17,7 @@ from nowplaying import control
 from nowplaying.api.broadcaster import Broadcaster
 from nowplaying.main import Orchestrator, State
 from nowplaying.orchestrator import _sonos_handlers
+from nowplaying.orchestrator._prediction_advance import _give_lengths
 from nowplaying.vinyl import promotion
 from nowplaying.vinyl.fingerprint import Hit
 from nowplaying.vinyl.levels import CLIP_LENGTH_S
@@ -438,6 +439,76 @@ async def test_the_next_track_is_a_guess_when_the_length_is_up(caplog):
         # A5 started when A4 ended, a second ago.
         assert (_now() - _parse(pi.shown["track_started_at"])).total_seconds() < 4
         assert "pick ended: reason=length" in caplog.text
+
+
+async def _feed_loop_turns(pi: Pi, turns: int = 2) -> None:
+    done = 0
+
+    async def refresh() -> bool:
+        nonlocal done
+        done += 1
+        if done == turns:
+            pi.orch.stop.set()
+        return False
+
+    with (
+        mock.patch.object(pi.bcast, "refresh", new=refresh),
+        mock.patch("nowplaying.orchestrator._class.FEED_REFRESH_S", 0.01),
+    ):
+        await asyncio.wait_for(pi.orch.feed_loop(), 2)
+
+
+async def test_the_length_ends_a_pick_while_recognition_keeps_failing(caplog):
+    caplog.set_level(logging.INFO)
+    with _pi() as pi:
+        await pi.pick("A4")
+        pi.later(110)
+        with mock.patch(
+            "recognize_proto.recognize", new=mock.AsyncMock(side_effect=OSError("offline")),
+        ):
+            for _ in range(3):
+                await pi.orch.on_heartbeat(pi._clip(), MUSIC)
+        started = pi.state.pick.started_at
+        assert (_now() - started).total_seconds() > 122
+        await _feed_loop_turns(pi)
+        assert pi.state.pick is None
+        assert (pi.shown["track_position"], pi.shown["match_method"]) == ("A5", "predicted")
+        assert _parse(pi.shown["track_started_at"]) == (
+            started + timedelta(seconds=122)
+        ).replace(microsecond=0)
+        assert "pick ended: reason=length" in caplog.text
+
+
+async def test_a_length_that_arrives_after_the_song_has_passed_it_ends_the_pick():
+    with _pi() as pi:
+        await pi.pick("B2")
+        pi.later(200)
+        await _feed_loop_turns(pi)
+        _held(pi, "B2")
+        pi.orch.stop.clear()
+        _give_lengths(pi.state, RID, {"B2": 150})
+        await _feed_loop_turns(pi)
+        assert pi.state.pick is None
+        assert pi.shown["track_position"] == "B3"
+
+
+async def test_the_clock_and_a_heartbeat_together_move_on_one_track():
+    with _pi() as pi:
+        await pi.pick("A3")
+        pi.later(280)
+        await asyncio.gather(_feed_loop_turns(pi, 3), pi.miss(), pi.miss())
+        assert pi.state.side_timeline.position == "A4"
+        assert pi.shown["track_position"] == "A4"
+        assert {p["track_position"] for p in pi.plays} == {"A4"}
+
+
+async def test_with_no_side_to_follow_the_clock_ends_the_pick_and_the_song_stays():
+    with _pi() as pi:
+        await pi.pick("5", rid=OTHER_RID)
+        pi.later(300)
+        await _feed_loop_turns(pi)
+        assert pi.state.pick is None
+        assert pi.shown["track_position"] == "5"
 
 
 async def test_the_last_track_of_a_side_stays_after_its_length():

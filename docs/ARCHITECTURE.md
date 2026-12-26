@@ -177,7 +177,7 @@ Pure rules, tested in `pi/tests/test_pick_rules.py`; their use is tested in `pi/
 
 | Reason | When |
 |---|---|
-| `length` | The song's listed length is up, counted from `song_began_at`, or without one from the best estimate. The side timeline then goes on to the next track. |
+| `length` | The song's listed length is up, counted from `song_began_at`, or without one from the best estimate. The side timeline then goes on to the next track. Checked on every heartbeat and every 5s by `feed_loop`, so it also ends while recognition fails. |
 | `gap` | The side timeline takes a quiet for the end of the track or of the side. |
 | `stopped`, `source` | The idle timer fires, or another source has played for more than `AWAY_LIMIT_S`. |
 | `changed`, `undone` | The user says something else, or takes it back. |
@@ -396,7 +396,7 @@ cross-worker coordination; resets on restart.
 | `out_of_date` | a record plays with no quiet in progress, and its listed length is past with no match since; or, without a length or when it was still heard past it, two minutes have passed since the last match, the pick and the song's start |
 | `guess` | the guess, until it is refused or its time is up (a minute when it has none) |
 
-`Orchestrator.feed_loop` calls `Broadcaster.refresh()` every 5s, which sends again only what has changed.
+Every 5s `Orchestrator.feed_loop` ends a pick whose length is up (`_end_pick_on_time`) and calls `Broadcaster.refresh()`, which sends again only what has changed.
 
 ### NowPlaying payload — `pi/nowplaying/vinyl/runtime.py:to_now_playing_vinyl`
 
