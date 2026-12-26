@@ -71,6 +71,7 @@ def _apply_identify_payload_overrides(
 
 def _apply_identify_state(
     state, payload: dict, rid: int, pos: str, matched: dict, correction_id: int,
+    bcast,
 ) -> None:
     """Show the user-identified track and make it the pick.
 
@@ -88,7 +89,7 @@ def _apply_identify_state(
         if _is_fresh_side_first_track_for_pin(state, rid, pos) else None
     )
     pick = _set_pick(
-        state, correction_id, rid, pos, matched.get("duration_seconds"),
+        state, bcast, correction_id, rid, pos, matched.get("duration_seconds"),
         reliable_position_s=(
             max(0.0, time.time() - edge_ts) if edge_ts is not None else None
         ),
@@ -147,7 +148,7 @@ async def identify_clip(request: web.Request) -> web.Response:
     payload = _build_identify_payload(rel, rid, pos, matched, "user-identified")
     _apply_identify_payload_overrides(payload, state, matched)
     correction_id = await _save_correction(bcast, "pick", rid, pos)
-    _apply_identify_state(state, payload, rid, pos, matched, correction_id)
+    _apply_identify_state(state, payload, rid, pos, matched, correction_id, bcast)
 
     log.info(
         "identify: release=%s pos=%s title=%r duration=%s (pick set)",

@@ -288,6 +288,7 @@ class _ShazamGateMixin:
         state.dismissed_guesses.clear()
         state.end_pick("stopped")
         state.song_began_at = None
+        state.lengths_sought_for = None
         state.fingerprint_anchor = None
         state.recent_fp_hits.clear()
         state.last_shazam_gated = None

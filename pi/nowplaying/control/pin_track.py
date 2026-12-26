@@ -254,7 +254,7 @@ async def pin_track(request: web.Request) -> web.Response:
     prior_pick, tl = state.pick, state.side_timeline
     ran_out_at = tl.started_at if tl is not None and tl.by_run_out else None
     state.last_vinyl = locked
-    _set_pick(state, correction_id, rid, canonical_pos, duration)
+    _set_pick(state, bcast, correction_id, rid, canonical_pos, duration)
     _schedule_pin_backfill(
         state, rid, canonical_pos, duration,
         prior_track_position=prior_pos, prior_pick=prior_pick,

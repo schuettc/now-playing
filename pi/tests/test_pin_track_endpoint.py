@@ -91,7 +91,7 @@ def test_pin_track_makes_the_track_the_pick():
     state = State()
     state.last_vinyl = _locked_album()
     req = _mk_request(state, {"release_id": 100, "track_position": "B3"})
-    req.app["broadcaster"]._last = {**_locked_album(), "source": "vinyl"}
+    req.app["broadcaster"].last = {**_locked_album(), "source": "vinyl"}
     _run(control.pin_track(req))
     pick = state.pick
     assert (pick.release_id, pick.track_position, pick.duration_s) == (100, "B3", 540)

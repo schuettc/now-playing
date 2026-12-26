@@ -38,6 +38,7 @@ from nowplaying.orchestrator._prediction_advance import (
     _parse_iso,
     follow_match_on_timeline,
     iso_z,
+    seek_missing_lengths,
 )
 from nowplaying.orchestrator._publish_enrichment import _apply_clean_display_title
 from nowplaying.orchestrator.io_helpers import _read_bytes
@@ -337,6 +338,7 @@ class HeartbeatHandlersMixin:
         if keep is not None:
             published["track_started_at"] = keep
             state.track_started_at = keep
+        seek_missing_lengths(state, self.bcast)
         return published
 
     def _is_the_published_start(self, payload: dict, start: str) -> bool:

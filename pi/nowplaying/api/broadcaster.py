@@ -121,6 +121,11 @@ class Broadcaster:
         self._last: dict[str, Any] | None = None
         self._lock = asyncio.Lock()
 
+    @property
+    def last(self) -> dict[str, Any] | None:
+        """The payload on screen. Not to be changed."""
+        return self._last
+
     async def add(self, ws: web.WebSocketResponse) -> None:
         async with self._lock:
             self._clients.add(ws)
@@ -138,18 +143,19 @@ class Broadcaster:
         the verdict to decide whether the play is a new one or a
         continuation (see history.record_play's extend_only).
 
-        A content-identical payload is not sent, unless its ``queue``
-        differs: that one is sent so Up Next stays current, and still
-        returns False because the play is the same."""
+        A content-identical payload is not sent, unless its ``queue`` or
+        ``tracklist`` differs: that one is sent so Up Next and the track
+        lengths stay current, and still returns False because the play is
+        the same."""
         async with self._lock:
             prev = self._last
             redundant, reason = _payloads_are_redundant(prev, payload)
-            queue_changed = (
+            list_changed = (
                 reason == "content-identical"
                 and prev is not None
-                and prev.get("queue") != payload.get("queue")
+                and any(prev.get(f) != payload.get(f) for f in ("queue", "tracklist"))
             )
-            if redundant and not queue_changed:
+            if redundant and not list_changed:
                 log.info(
                     "publish: redundant (skipped) reason=%s source=%s title=%r",
                     reason,

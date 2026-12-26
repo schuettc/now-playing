@@ -1,6 +1,8 @@
 """Suite-wide fixtures."""
 from __future__ import annotations
 
+from unittest import mock
+
 import pytest
 
 from nowplaying import art_cache
@@ -10,6 +12,16 @@ from nowplaying import art_cache
 def _no_musicbrainz_spacing(monkeypatch):
     """Mocked MusicBrainz calls need no 1 req/s spacing between tests."""
     monkeypatch.setattr(art_cache, "MUSICBRAINZ_MIN_INTERVAL_S", 0.0)
+
+
+@pytest.fixture(autouse=True)
+def _no_length_lookups(monkeypatch):
+    """Playing a record in a test asks MusicBrainz nothing."""
+    from nowplaying.orchestrator import _prediction_advance
+
+    monkeypatch.setattr(_prediction_advance, "lengths", mock.MagicMock(
+        fill_missing_lengths=mock.AsyncMock(return_value=0),
+    ))
 
 
 @pytest.fixture

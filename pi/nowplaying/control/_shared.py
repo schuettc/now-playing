@@ -11,6 +11,7 @@ from nowplaying.history import corrections
 from nowplaying.orchestrator._prediction_advance import (
     follow_match_on_timeline,
     iso_z,
+    seek_missing_lengths,
 )
 from nowplaying.orchestrator.pick import Pick
 from nowplaying.orchestrator.side_timeline import boundary_window_s
@@ -280,7 +281,7 @@ def _maybe_schedule_art_fetch(rid: int, payload: dict) -> None:
 def _shown_identity(bcast) -> dict | None:
     """The track on screen from a record, or None: what a correction made
     now corrects."""
-    last = getattr(bcast, "_last", None)
+    last = bcast.last
     if not isinstance(last, dict) or not last.get("title"):
         return None
     return last if last.get("source") == "vinyl" else None
@@ -349,7 +350,7 @@ def _song_started_at(
 
 
 def _set_pick(
-    state, correction_id: int, rid: int, pos: str | None, duration_s: float | None,
+    state, bcast, correction_id: int, rid: int, pos: str | None, duration_s: float | None,
     *, reliable_position_s: float | None = None, started_at: datetime | None = None,
 ) -> Pick:
     """Make the track (or with no ``pos`` only the record) the user named
@@ -389,6 +390,7 @@ def _set_pick(
     state.predicted_position = None
     state.pending_guess = None
     _follow_pick_on_timeline(state)
+    seek_missing_lengths(state, bcast, again=True)
     log.info(
         "pick set: correction=%s release=%s pos=%s started=%s duration=%s",
         correction_id, rid, pos, iso_z(started_at), duration_s,

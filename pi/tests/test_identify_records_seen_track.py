@@ -63,7 +63,7 @@ def test_set_pick_records_seen_track():
     async def _run():
         state = State()
         state.last_vinyl = {"release_id": 100, "track_position": "A1"}
-        _set_pick(state, 7, 100, "A1", 200)
+        _set_pick(state, MagicMock(last=None), 7, 100, "A1", 200)
         return state
 
     state = asyncio.run(_run())
@@ -79,7 +79,7 @@ def test_second_track_not_first_track_after_identify():
         state.recent_audible_edges = [_audible_edge(int(time.time()) - 60)]
         # User identifies A1 (Shazam-quiet record).
         state.last_vinyl = {"release_id": 100, "track_position": "A1"}
-        _set_pick(state, 7, 100, "A1", 200)
+        _set_pick(state, MagicMock(last=None), 7, 100, "A1", 200)
         # Later the needle reaches A2; a pin is set there. By gate-check
         # time `_apply_pin_to_locked` has overwritten last_vinyl to A2.
         state.last_vinyl = {"release_id": 100, "track_position": "A2"}
@@ -98,7 +98,7 @@ def test_first_track_still_first_track_after_identify():
         state = State()
         state.recent_audible_edges = [_audible_edge(int(time.time()) - 10)]
         state.last_vinyl = {"release_id": 100, "track_position": "A1"}
-        _set_pick(state, 7, 100, "A1", 200)
+        _set_pick(state, MagicMock(last=None), 7, 100, "A1", 200)
         state.last_vinyl = {"release_id": 100, "track_position": "A1"}
         return state
 

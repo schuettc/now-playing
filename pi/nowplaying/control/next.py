@@ -116,7 +116,7 @@ async def next_track(request: web.Request) -> web.Response:
     _advance_last_vinyl(state, nxt, now_iso, next_pos, next_title)
     # The user has said the track starts now.
     _set_pick(
-        state, correction_id, rid, next_pos, nxt.get("duration_seconds"),
+        state, bcast, correction_id, rid, next_pos, nxt.get("duration_seconds"),
         started_at=datetime.now(timezone.utc),
     )
 

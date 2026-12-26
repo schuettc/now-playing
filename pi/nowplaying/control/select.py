@@ -57,14 +57,14 @@ def _build_select_payload(
 
 
 def _apply_select_state(
-    state, payload: dict, new_rid: int, correction_id: int,
+    state, payload: dict, new_rid: int, correction_id: int, bcast,
 ) -> None:
     """Show the user-selected record and make it the pick: the record holds,
     and its tracks are followed as usual."""
     if state.sonos_source in ("vinyl", "airplay"):
         payload["source"] = state.sonos_source
     state.last_vinyl = payload
-    _set_pick(state, correction_id, new_rid, None, None)
+    _set_pick(state, bcast, correction_id, new_rid, None, None)
 
 
 async def select_release(request: web.Request) -> web.Response:
@@ -90,7 +90,7 @@ async def select_release(request: web.Request) -> web.Response:
     matched_position, matched_title = _resolve_select_track(rel, prev, body)
     payload = _build_select_payload(rel, new_rid, matched_position, matched_title)
     correction_id = await _save_correction(bcast, "record", new_rid, None)
-    _apply_select_state(state, payload, new_rid, correction_id)
+    _apply_select_state(state, payload, new_rid, correction_id, bcast)
 
     log.info(
         "select_release: rid=%s album=%r pos=%s (was rid=%s)",

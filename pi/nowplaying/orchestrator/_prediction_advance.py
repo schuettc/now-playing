@@ -1,6 +1,6 @@
 """Predicted-advance helpers — resolve and publish the next track.
 
-Contains: follow_match_on_timeline, _republish_current_prediction,
+Contains: follow_match_on_timeline, seek_missing_lengths, apply_new_lengths, _republish_current_prediction,
 _resolve_advanced_track, _try_advance_prediction, _load_locked_tracks,
 _resolve_advance_source_position.
 """
@@ -12,6 +12,7 @@ from datetime import datetime, timezone
 from typing import TYPE_CHECKING
 
 from nowplaying import catalog as catalog_dispatch, history
+from nowplaying.discogs import lengths
 from nowplaying.orchestrator import side_timeline
 from nowplaying.orchestrator.prediction import (
     _advance_predicted_position,
@@ -20,7 +21,7 @@ from nowplaying.orchestrator.prediction import (
 )
 
 if TYPE_CHECKING:
-    from nowplaying.orchestrator.state import State
+    from nowplaying.orchestrator.state import Aside, State
 
 log = logging.getLogger("nowplaying.main")
 
@@ -97,6 +98,79 @@ def follow_match_on_timeline(
             state.side_timeline.side, pos, iso_z(state.side_timeline.started_at),
         )
     return None
+
+
+def seek_missing_lengths(state: "State", bcast, *, again: bool = False) -> None:
+    """When another Discogs record has become the one playing, look for its
+    missing track lengths in the background. Asked once each time a record
+    comes on, and ``again`` when it is picked; the lookup itself remembers
+    the records already answered."""
+    lv = state.last_vinyl or {}
+    rid = lv.get("release_id")
+    if lv.get("source") != "vinyl" or rid is None or rid in _seeking:
+        return
+    if rid == state.lengths_sought_for and not again:
+        return
+    state.lengths_sought_for = rid
+
+    async def seek() -> None:
+        if await lengths.fill_missing_lengths(int(rid)):
+            await apply_new_lengths(state, bcast, int(rid))
+
+    _seeking[rid] = task = asyncio.create_task(seek())
+    task.add_done_callback(lambda _: _seeking.pop(rid, None))
+
+
+# Lookups under way, by release.
+_seeking: dict[int, asyncio.Task] = {}
+
+
+def _with_length(track: dict, known: dict[str, int]) -> dict:
+    found = track.get("duration_seconds") or known.get(side_timeline._position(track))
+    return {**track, "duration_seconds": found} if found else track
+
+
+def _payload_with_lengths(payload: dict, known: dict[str, int]) -> dict:
+    out = _with_length(payload, known)
+    if out.get("tracklist"):
+        out = {**out, "tracklist": [_with_length(t, known) for t in out["tracklist"]]}
+    return out
+
+
+def _give_lengths(held: "State | Aside", release_id: int, known: dict[str, int]) -> None:
+    """Fill in the lengths of whatever ``held`` keeps of the release."""
+    lv, predicted = held.last_vinyl, held.predicted_position
+    if lv is not None and lv.get("release_id") == release_id:
+        held.last_vinyl = _payload_with_lengths(lv, known)
+    if predicted is not None and predicted.get("release_id") == release_id:
+        held.predicted_position = _with_length(predicted, known)
+    tl, pick = held.side_timeline, held.pick
+    if tl is not None and tl.release_id == release_id:
+        tl.tracks = [_with_length(t, known) for t in tl.tracks]
+    if pick is not None and pick.release_id == release_id and pick.duration_s is None:
+        length = known.get(pick.track_position)
+        pick.duration_s = float(length) if length else None
+
+
+async def apply_new_lengths(state: "State", bcast, release_id: int) -> None:
+    """Lengths have been saved for ``release_id``: give them to whatever
+    holds that record now (the screen, the side timeline, the prediction and
+    the pick, also when set aside), and send the screen again."""
+    rel = await asyncio.to_thread(catalog_dispatch.get_release, release_id=release_id)
+    known = {
+        side_timeline._position(t): t["duration_seconds"]
+        for t in (rel or {}).get("tracks") or [] if t.get("duration_seconds")
+    }
+    _give_lengths(state, release_id, known)
+    if state.aside is not None:
+        _give_lengths(state.aside, release_id, known)
+    shown = bcast.last
+    if shown and shown.get("source") == "vinyl" and shown.get("release_id") == release_id:
+        payload = _payload_with_lengths(shown, known)
+        if payload.get("guess"):
+            payload["guess"] = dict(payload["guess"])
+            enrich_guess_contract(payload)
+        await bcast.publish(payload)
 
 
 class _AdvanceMixin:

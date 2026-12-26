@@ -48,7 +48,7 @@ def _state(position: str = "B6", **fields) -> State:
 
 
 def _started_ago(state: State, position: str, duration_s: float | None) -> float:
-    pick = _set_pick(state, 7, 100, position, duration_s)
+    pick = _set_pick(state, mock.MagicMock(last=None), 7, 100, position, duration_s)
     return (datetime.now(timezone.utc) - pick.started_at).total_seconds()
 
 
@@ -199,6 +199,7 @@ async def test_the_first_track_of_a_fresh_side_counts_from_the_needle():
     ) as learn:
         _apply_identify_state(
             state, dict(state.last_vinyl), 100, "B5", TRACKS[0], 7,
+            mock.MagicMock(last=None),
         )
         await asyncio.sleep(0)
     assert learn.call_args.kwargs["correction_id"] == 7

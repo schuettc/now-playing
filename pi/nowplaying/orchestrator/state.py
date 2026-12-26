@@ -62,6 +62,7 @@ class State:  # skylos: ignore SKY-Q501 — State is intentionally the orchestra
         self.unmatched_streak = 0
         self.end_pick("source")
         self.song_began_at = None
+        self.lengths_sought_for = None
         self.fingerprint_anchor = None
         self.recent_fp_hits.clear()
         self.predicted_position = None
@@ -225,6 +226,8 @@ class State:  # skylos: ignore SKY-Q501 — State is intentionally the orchestra
         # moves on without a gap or a match names another track: the song it
         # marks is then over.
         self.song_began_at: datetime | None = None
+        # The release whose missing track lengths were last looked for.
+        self.lengths_sought_for: int | None = None
 
     def _init_fingerprint(self) -> None:
         # Set when a blind (F4) fingerprint match exceeds the strong-confidence
