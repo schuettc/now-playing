@@ -18,7 +18,7 @@ ps -ef | grep -E "nowplaying.main|capture_proto" | grep -v grep
 ## Recent recognition activity
 
 ```bash
-journalctl -u nowplaying-orchestrator -n 200 --no-pager | grep -E "recognize:|fingerprint:|publish:|predicted:|promotion:|hygiene|discovery:|track-guess:"
+journalctl -u nowplaying-orchestrator -n 200 --no-pager | grep -E "recognize:|pick |undo:|lengths:|fingerprint:|publish:|predicted:|promotion:|hygiene|discovery:|track-guess:"
 ```
 
 Interpret:
@@ -33,8 +33,12 @@ Interpret:
 - `fingerprint: no match for release=<int>` / `fingerprint: no match for mbid=<uuid>` / `fingerprint: blind scan — no match across all refs` — fingerprint cascade ran but produced nothing actionable.
 - `fingerprint: below threshold (hits=...)` / `fingerprint: insufficient margin (top=... runner_up=...)` — cascade saw a candidate but rejected it on the quality gate. Working as designed.
 - `fingerprint: anchor set release=... pos=... hits=... duration=...` — a confirmed fingerprint hit installed an anchor that the predicted-advance path can ride.
-- `predicted: advanced to side=<s> position=<pos> title=...` — predicted-advance fired on top of an anchor or pin. Kiosk now shows a heuristic guess.
-- `promotion: coverage-gap (pin|anchor) release=... pos=... track_position_s=... duration=... — scheduling` — a Discogs-keyed coverage promotion has been queued into fingerprint.db.
+- `pick set: correction=<id> release=... pos=... started=... duration=...` — the user said what is playing. It holds until `pick ended: reason=<length|gap|next-track|after-quiet|stopped|source|changed|undone>`.
+- `pick held: kept=<pos> heard release=... pos=... run=<n>` — a match disagreed with the pick and changed nothing. Working as designed.
+- `undo: correction=<id> kind=... fingerprints=<n> plays=<n> screen=<back|left>` — the user took a correction back.
+- `lengths: release=<id> editions=<n> saved=<n>` — missing track lengths were looked up on MusicBrainz.
+- `predicted: advanced to side=<s> position=<pos> title=...` — predicted-advance fired on top of an anchor or the side timeline. Kiosk now shows a heuristic guess.
+- `promotion: coverage-gap (pick|anchor) release=... pos=... track_position_s=... duration=... — scheduling` — a Discogs-keyed coverage promotion has been queued into fingerprint.db.
 - `promotion: coverage-gap (anchor) mbid=<uuid> ...` — MBID-keyed promotion into discovered.sqlite (no-Discogs path; fires after sustained playback).
 - `track-guess: LLM picked position=<pos> confidence=<...> alt={...} — <reason>` / `track-guess: heuristic pos=<pos>` — BEST GUESS card decision. Works on both Discogs and discovered releases now that `track_position` resolves on the discovered path.
 - `publish: clients=<n> source=<vinyl|airplay> title=... release_id=...` — broadcaster sent the payload to the kiosk(s).

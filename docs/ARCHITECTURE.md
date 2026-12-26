@@ -99,10 +99,13 @@ class (`orchestrator/_class.py`) is assembled from the mixins named below;
 | `predicted_position` | Tracklist-aware advancement state `{release_id, side, track_position, index_in_side}`. **Separate from `last_vinyl`** so a Shazam miss never pollutes the confirmed lock. |
 | `side_timeline` | The side being followed (`orchestrator/side_timeline.py`): current track, its start, and the expected boundaries from listed lengths. Set by any match on a release with a track list; cleared on idle or source change. While set, it alone decides gap, run-out and flip track changes. |
 | `quiet_began_at` | When the quiet in progress began (the `silent` edge minus 5s), or `None`. |
-| `user_track_pin` | When the user manually picks a track via "Wrong Track" / `/identify`, the pinned identity is recorded here and **honored** in subsequent heartbeats until a release condition fires. Replaces the deleted album-lock mechanism that previously made manual picks stick. Shape: full payload identity (release_id, artist, album, title, track_position, side, art_url, duration_seconds, tracklist) plus `pinned_at_mono` for TTL. |
-| `pin_different_track_streak` | Consecutive Shazam hits on a different track within the pinned release. Reaches `PIN_DIFFERENT_TRACK_RELEASE_STREAK = 3` → pin released (the user moved past their pinned track). |
+| `song_began_at` | When the song playing now began, if a gap or the first sound of a side said so, else `None`. Cleared when the timeline moves on by run-out or a match names another track. A pick counts from it, and so do the fingerprints learned from the pick. |
+| `pick` | What the user said is playing (`orchestrator/pick.py` — `Pick`): the correction's id, release, track position (`None` when only the record was named), when it was made, when the song started and its length. |
+| `undo_stack` | One `Before` per correction made during the current song: the screen, prediction, timeline and earlier pick that undoing it goes back to. Emptied when the song ends. |
+| `aside` | A pick and its screen while another source plays; put back if the turntable returns within `AWAY_LIMIT_S`. |
+| `last_recognized` | The record a match was last accepted for, and when. A match a pick held against is not accepted. |
 
-### Key constants — `orchestrator/streaming_idle.py`, `orchestrator/pin.py`, `vinyl/levels.py`
+### Key constants — `orchestrator/streaming_idle.py`, `orchestrator/pick.py`, `vinyl/levels.py`
 
 | Constant | Value | Purpose |
 |---|---|---|
@@ -110,8 +113,9 @@ class (`orchestrator/_class.py`) is assembled from the mixins named below;
 | `MAX_UNMATCHED_STREAK` | `4` | Music-level unmatched heartbeats before treating as silence + arming idle. |
 | `MUSIC_DB` | `-30 dB` | "Music level" gate (`_is_music_level`). A heartbeat at or above it counts as music; music on the reference chain sits around -20 dBFS and the idle noise floor around -41 dBFS. |
 | `HEARTBEAT_INTERVAL_S` | `15` | Capture cadence (must match `--heartbeat-s` in capture). Used by streak-seeded prediction back-date math. |
-| `PIN_DIFFERENT_TRACK_RELEASE_STREAK` | `3` | Consecutive Shazam hits on a different position within the pinned release before the pin auto-releases. |
-| `PIN_TTL_BUFFER_S` | `0` | Pin TTL = `duration_seconds + PIN_TTL_BUFFER_S` (when duration known). Null duration → no TTL. |
+| `RUN_TO_END` | `2` | Matches in a row on one other track before they can end a pick. |
+| `AWAY_LIMIT_S` | `120` | How long another source may play before a pick is dropped. |
+| `CLIP_LENGTH_S` | `12` | Sound in one clip. A clip is named when it ends, so it began this much earlier. |
 
 ### Recognition lead-time map — `orchestrator/streaming_idle.py` — `RECOGNITION_LEAD_S`
 
@@ -146,7 +150,7 @@ by run-out starts at the previous track's listed end.
    - `streak > NEEDS_ID_STREAK` and no prediction → "still in NEEDS_ID, no republish."
    - Original NEEDS_ID publish (no lock or end-of-side): kiosk shows "couldn't identify."
    - Below-music-level + `last_vinyl` set: escalate to idle after `MAX_UNMATCHED_STREAK`.
-5. **User-track-pin honor path** — `_apply_pin_decision` in `orchestrator/_prediction_shazam_gate.py`. **Runs BEFORE the unconditional `state.last_vinyl = payload` overwrite.** When the user has pinned a track via `/identify`, every subsequent Shazam hit is evaluated against the pin via `_evaluate_user_pin`. Returns `("honor", ...)` → patch the outgoing payload with the pinned identity. Returns `("clear", ...)` → release pin and proceed normally. Returns `("pass", ...)` → no pin active, normal flow.
+5. **Ask the pick** — `_pick_keeps_screen` in `orchestrator/_prediction_shazam_gate.py`. The four places that publish a match (Shazam, fingerprint confirmation, fingerprint position change, blind fingerprint) ask it first. While the pick holds, the picked track is published again and nothing else moves. When the match ends the pick, or there is none, the match is published.
 6. **Confirmed match**. Resets `unmatched_streak` and `predicted_position`. If `release_id is None` (Shazam hit, no Discogs match), gates on cross-heartbeat agreement.
 
 ### `on_capture_state` handlers — `orchestrator/_sonos_handlers.py` — `_handle_capture_silent`, `_handle_capture_audible`
@@ -167,16 +171,22 @@ by run-out starts at the previous track's listed end.
 | `_try_advance_prediction` (method) | Orchestrator method: pick source position (existing prediction or seed from `last_vinyl`), advance, publish, record history. Accepts `track_started_at_override` (the timeline's start, or the streak-seed back-date) and `target_track_position`. |
 | `_republish_current_prediction` (method) | Re-emit current prediction without advancing. Used when streak persists past NEEDS_ID_STREAK. |
 
-### User-pin helper — `orchestrator/pin.py` — `_evaluate_user_pin`
+### How long a pick holds — `orchestrator/pick.py`
 
-`_evaluate_user_pin(pin, streak, rid, position, now_mono)` returns `("pass" | "honor" | "clear", new_streak, reason)`. Pure function — easy to unit-test (see `pi/tests/test_user_track_pin.py`). Release conditions in evaluation order:
+Pure rules, tested in `pi/tests/test_pick_rules.py`; their use is tested in `pi/tests/test_pick_wiring.py`. A picked track ends at the first of these. The log line is `pick ended: reason=<reason>`.
 
-1. **TTL expiry** — `pinned_at_mono + duration_seconds + PIN_TTL_BUFFER_S < now_mono`. Null duration → TTL skipped.
-2. **Different `release_id`** — Shazam hit on a different album entirely.
-3. **Different-position streak** — 3 consecutive Shazam hits on a different position within the pinned release (user moved past the pinned track).
-4. **Source flip, idle, or NEEDS_ID transition** — pin cleared by `on_capture_state` / idle-timer fire / NEEDS_ID publish branches.
+| Reason | When |
+|---|---|
+| `length` | The song's listed length is up, counted from `song_began_at`, or without one from the best estimate. The side timeline then goes on to the next track. |
+| `gap` | The side timeline takes a quiet for the end of the track or of the side. |
+| `stopped`, `source` | The idle timer fires, or another source has played for more than `AWAY_LIMIT_S`. |
+| `changed`, `undone` | The user says something else, or takes it back. |
+| `next-track` | The next track on the side is matched twice in a row. |
+| `after-quiet` | After a reported quiet (5s or more), any other track is matched twice in a row. |
 
-Shazam-only hits (`release_id is None`) are honored unconditionally — that's exactly the case where the user's catalog pick is most authoritative.
+Only clips that began after the pick count. A match on another release whose title is on the picked record counts as that track of the picked record. While a picked track holds there is no prediction, guess, NEEDS_ID or state decay.
+
+A pick of only the record holds until the record stops, the user corrects it, or a reported quiet is followed by two matches in a row on another record. Its tracks are followed as usual.
 
 ### Idle timer — `orchestrator/_prediction_shazam_gate.py` — `_idle_after_delay`
 
@@ -221,7 +231,7 @@ alternates.
 |---|---|
 | `first_position_per_side(release_id)` | LRU(512). Returns `{side: first-position}` by querying `tracks ORDER BY rowid`. Discogs sync inserts tracks in physical play order; rowid preserves it. Both per-side ("D1") and cumulative ("D15") numbering work. |
 | `_is_side_first_track(release_id, position)` | Looks up `first_position_per_side` and compares case-insensitively. Rowid-aware so cumulative numbering doesn't penalize multi-LP releases. |
-| `get_release(release_id)` | Returns release dict including `tracks` list. Tracks are `ORDER BY position` (lexicographic — display order in kiosk, not physical order). |
+| `get_release(release_id)` | Returns release dict including `tracks` list. Tracks are `ORDER BY rowid`: playing order, so 2 comes before 10. |
 | `rid_to_album(release_id)` | LRU(512). Returns `(artist, title)`. Used by art proxy. |
 
 ### Alternates — `discogs/catalog.py` — `_collect_alternates`
@@ -308,8 +318,33 @@ Discogs-cohort gates (cross-cohort guard + spacing/cap are `release_id`-keyed
 in `vinyl.promotion`); the `UNIQUE` constraint on
 `discovery.fingerprint.fp_refs` is the only gate against duplicate writes,
 which is sufficient given today's anchor-only discovered-promotion flow
-(no user-pin on discovered releases yet). The `release_id` branch is
+(only a record in the collection can be picked). The `release_id` branch is
 unchanged.
+
+## Corrections — `pi/nowplaying/control/`
+
+What the user says from a screen. A refusal is `{"ok": false, "reason": "<word>"}` and changes nothing.
+
+| Request | Body | Answer |
+|---|---|---|
+| `POST /api/playing` | `{"release_id", "track_position"}`: this track | `{"ok": true, "correction_id"}` |
+| | `{"release_id"}`: this record; find the track. The title on screen stays when the record has it. | the same |
+| | `{"not": {"release_id", "track_position"}}`: not that guess, for five minutes | the same |
+| `POST /api/undo` | `{}`: the latest correction of the song that is playing, or `{"correction_id"}` | `{"ok": true, "correction_id"}` |
+| `POST /api/forget` | `{"release_id", "track_position"}`: delete every fingerprint learned for the track | `{"ok": true, "forgotten"}` |
+
+| Status | Reasons |
+|---|---|
+| 400 | `bad-request` |
+| 404 | `unknown-record`, `unknown-track`, `unknown-correction` |
+| 409 | `not-a-record` (the turntable isn't what is playing), `already-undone`, `nothing-to-undo` |
+| 503 | `not-ready` |
+
+Undo marks the correction undone, puts back the earlier pick or none, deletes the fingerprints learned from it, restores the plays saved under it, and shows what was there before if that song still plays. Nothing on its way to being saved under an undone pick gets in afterwards.
+
+## Missing lengths — `pi/nowplaying/discogs/lengths.py`
+
+When a Discogs record with a missing track length comes on or is picked, MusicBrainz is asked in the background and what it finds is saved to `discogs.sqlite`. An edition is believed only when at least three quarters of the lengths both list agree within 5 seconds; when the record lists none, only when all titles match in order. An answer, also an empty one, is remembered for 30 days in `length_lookups(release_id, at)`; a request with no answer is not. A saved length is never replaced.
 
 ## History — `pi/nowplaying/history/db.py`
 
@@ -320,6 +355,9 @@ SQLite-backed play log. Coalesces same-track heartbeats into one row.
 | `COALESCE_WINDOW_S` | `history/db.py` | `60s`. Heartbeats within this window of the previous row's `ended_at` extend it instead of inserting a new row. |
 | Row-match wildcard | `history/db.py` — `_row_matches` | Title is the strong key. release_id / artist / album / track_position match wildcardly (None → value enrichment doesn't split plays). |
 | Album session gap | `history/db.py` — `ALBUM_SESSION_GAP_S` | `30 min`. Gap >30m between same-release rows starts a new session. |
+| Corrections beside the plays | `history/corrections.py` | `corrections` holds one row per correction: what it said, what was shown before, when it was undone. `plays.correction_id` is the pick a play was saved under; a play never joins a row saved under another. |
+| Fixed plays | `history/db.py` — the view `plays_fixed` | A saved play is never edited. `play_fixes` holds what it is to be shown as, or that it is removed; the newest one whose correction isn't undone counts. Every list and count reads `plays_fixed WHERE removed = 0`. |
+| Learned under a pick | `vinyl/fingerprint.py` — `fp_refs.correction_id` | The pick a fingerprint was learned from; `forget_correction` deletes exactly those. |
 | Method upgrade | `history/db.py` — `_apply_coalesce_update` | `_CONFIRMED_METHODS = (shazam, sonos-*, user-*)` always overwrite predicted/unmatched in the UPDATE. Predicted entries become Shazam-confirmed when Shazam catches up. |
 
 ## Rate limit — `pi/nowplaying/vinyl/ratelimit.py`
@@ -340,9 +378,23 @@ cross-worker coordination; resets on restart.
 | Mechanism | Location | One-liner |
 |---|---|---|
 | `_anchor_and_publish` | `orchestrator/_publish_enrichment.py` | Sonos-supplied `track_started_at` adopted verbatim on track change; others back-dated via `RECOGNITION_LEAD_S[match_method]`. |
-| Broadcaster `_last` cache | `api/broadcaster.py` — `Broadcaster` | New WebSocket clients immediately get the most recent payload without waiting for the next publish. |
+| Broadcaster | `api/broadcaster.py` — `Broadcaster` | New WebSocket clients immediately get what is on screen. A payload with the same `PUBLISH_CONTENT_FIELDS` is the same play; it is sent again only when one of `SENT_AGAIN_FIELDS` has changed. |
 | `/art/<release_id>` | `api/art.py` — `art_handler` | Async art proxy. MusicBrainz CAA lookup if not cached. |
 | `/api/album-context` | `api/snapshot.py` — `album_context_handler` | Hint-gated MusicBrainz lookup for canonical artist + album resolution. |
+
+### The live feed — `pi/nowplaying/api/feed.py`
+
+`/ws` sends the published payload as `{"type": "now_playing", "payload"}`, and `GET /api/now-playing` returns the same once. [`feed.schema.json`](../pi/nowplaying/api/feed.schema.json) describes every field; a test checks what the server sends against it, and the kiosk's types are generated from it (`pnpm feed:types`). `feed_view` works these out each time something is sent:
+
+| Field | Value |
+|---|---|
+| `certainty` | `picked`, `heard` (recognized, or named by Sonos), `guessed`, or null |
+| `pick` | `{"id", "track_position"}` while a pick holds, else null |
+| `last_recognized_at` | when a match was last accepted for this record |
+| `out_of_date` | a record plays with no quiet in progress, and its listed length is past with no match since; or, without a length or when it was still heard past it, two minutes have passed since the last match, the pick and the song's start |
+| `guess` | the guess, until it is refused or its time is up (a minute when it has none) |
+
+`Orchestrator.feed_loop` calls `Broadcaster.refresh()` every 5s, which sends again only what has changed.
 
 ### NowPlaying payload — `pi/nowplaying/vinyl/runtime.py:to_now_playing_vinyl`
 
@@ -366,6 +418,9 @@ fields so the kiosk can render without a Discogs match:
 | Pre-warm image cache | `hooks/useArtPrefetch.ts` | New `Image()` fires on release-id change to pre-fetch `/art/<id>` before AlbumArt mounts. |
 | Track identity split | `lib/art.ts` — `trackIdentityOf`; `components/now-playing/TrackLayout.tsx` | TrackInfo animates on every track change; AlbumArt stays mounted until release changes. |
 | Source-badge rules | `components/StatusPill.tsx` — `pillContent` | Color dot + method label. Hidden when idle. |
+| Corrections | `lib/correct.ts` | `sayPlaying`, `undo` and `forget`: the only callers of the correction requests. |
+| Correction card | `components/now-playing/CorrectionCard.tsx`; `correctionCardState.ts` — `cardFor` | One card level with the bottom of the cover: "Undone" for ten seconds, "May be out of date", or "You picked this" with Undo. None while the guess card shows. |
+| Tapped row | `hooks/useIdentifyState.ts` — `currentPosition` | A tapped row lights at once, until the feed shows a pick made since. |
 | Predicted italic | `components/TrackInfo.tsx` — `buildTitleClass` | `data.predicted === true` → italic title at 85% opacity. No badge. |
 | Display-mode hierarchy | `hooks/useScreenState.ts` — `ScreenState` | Priority: idle → NEEDS_ID → AirPlay → VinylIdentifying → Track. |
 
@@ -434,8 +489,9 @@ search-and-pick logic lives in `features/identify/`.
 | `pi/nowplaying/orchestrator/` | Orchestrator state machine (`State`, heartbeat / Sonos / prediction / publish mixins) |
 | `pi/nowplaying/vinyl/levels.py` | `SILENCE_DB` / `MUSIC_DB` audio-level thresholds |
 | `pi/nowplaying/api/` | aiohttp app + WebSocket broadcaster |
-| `pi/nowplaying/control/` | `/control/{mark-wrong,select-release,next-track}` + `/api/identify` + `/api/collection/search`. Owns user-track-pin writes + lifecycle clears. |
-| `pi/nowplaying/history/` | SQLite play log |
+| `pi/nowplaying/control/` | `/api/playing`, `/api/undo`, `/api/forget`, `/api/collection/search`, `/api/release/<id>/tracklist` |
+| `pi/nowplaying/history/` | SQLite play log and the corrections to it |
+| `pi/nowplaying/discogs/lengths.py` | Missing track lengths from MusicBrainz |
 | `pi/nowplaying/discogs/catalog.py` | Local Discogs collection queries + disambiguation scoring |
 | `pi/nowplaying/catalog/__init__.py` | Dispatcher: routes `release_id` vs `mbid` to Discogs or discovered store |
 | `pi/nowplaying/discovery/schema.py` | `discovered.sqlite` schema + connection helpers |
@@ -468,5 +524,6 @@ search-and-pick logic lives in `features/identify/`.
 | "Predicted tracks not showing" | `orchestrator/_prediction_advance.py` `predicted_position` lifecycle; `last_vinyl.track_position` must be set |
 | "Clip not in Shazam catalog (segues etc.)" | Expected. Tracklist advancement handles it if locked. |
 | "Wrong-album one-tap not working" | `features/identify/identifyActionHelpers.ts` `albumPickTrackTitle` + `findTrackInRelease` |
-| "I picked the right track, kiosk flipped back to wrong one" | `orchestrator/pin.py` `_evaluate_user_pin` — pin should be honored. Check `state.user_track_pin` log lines + `pin_different_track_streak`. |
+| "I picked the right track, kiosk flipped back to wrong one" | The `pick set`, `pick held` and `pick ended: reason=` log lines, then the rule for that reason in `orchestrator/pick.py`. |
+| "The screen says it may be out of date but the song is right" | `last_recognized_at` in `/api/now-playing`, and the track's listed length. |
 | "Shazam returned medley title (`A / B`), kiosk fell back to shazam-only" | `catalog.find_by_artist_title` slash-split fallback. Confirm both halves were tried (DEBUG log). |

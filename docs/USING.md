@@ -12,7 +12,7 @@ Open `/wrapped` on your phone for a recap of the year's vinyl: minutes played, t
 
 ## What you see on the screen
 
-The kiosk has six visible states. You will encounter all of them.
+The kiosk has seven visible states. You will encounter all of them.
 
 ### 1. Idle clock
 
@@ -45,25 +45,35 @@ What to do: nothing. Enjoy.
 What it means: Shazam couldn't identify what's playing, but the system knows what album is on the turntable and has guessed the next track from the tracklist. The italic title is the visual cue for "we're guessing."
 
 What to do:
-- **If the guess is correct** (it usually is): tap "Yes, that's [track]". The kiosk locks in that track and starts learning the audio so it won't need to ask next time.
+- **If the guess is correct** (it usually is): tap "Yes, that's [track]". The kiosk keeps that track until the song ends and starts learning the audio so it won't need to ask next time.
 - **If the guess is wrong**: tap "Pick a track manually →" — you'll see the tracklist and can tap the right one.
 - **If you do nothing**: the orange drain bar at the top of the card empties over 60 seconds. After that the system gives up on the guess and goes back to "Identifying."
 
 The drain bar is the time pressure cue. You don't need to tap immediately — you have a full minute to read it.
 
-### 5. Just confirmed
+### 5. Picked by you
 
-![Just confirmed — JUST CONFIRMED badge after tapping Yes on a Best Guess. Track is now upright (no longer italic) and the system starts building fingerprints in the background.](screenshots/kiosk-just-confirmed-failure-blank.png)
+![Picked by you — Low Tide after tapping it in the tracklist. A card at the bottom left says "You picked this" with an Undo button, and the status pill reads VINYL · Picked by you with a purple dot.](screenshots/kiosk-picked.png)
 
-What it means: you just tapped Yes. The system is now building fingerprints for this track in the background — every 15 seconds of audio gets fingerprinted and stored, labeled with this track.
+What it means: you said what's playing, by tapping Yes on a guess, a track in the list, or a track or record on the search page. That holds until the song ends, whatever the system hears in the meantime. It also learns the audio in the background, every 15 seconds or so, so it won't need to ask next time.
 
-What to do: nothing. The "learning..." pill fades out after a moment; the kiosk returns to a normal confirmed-track view.
+What to do: nothing. If you tapped the wrong one, tap **Undo**: the song that was there comes back, and the system forgets what it learned from your pick. Undo stays for as long as that song plays, and tapping it again takes back the pick before.
+
+If you only said which record it is, the card reads "You picked this record". The system stays on that record and keeps following its tracks.
 
 ### 6. Confirmed via fingerprint
 
 What it means: a previous play of this record taught the system what this track sounds like. Shazam might still miss it, but the local fingerprint database recognized it directly — no tap needed. The status pill shows `VINYL · Fingerprint · remembered` instead of `VINYL · Shazam · matched`.
 
 What to do: nothing. This is the system rewarding you for past taps.
+
+### 7. May be out of date
+
+![May be out of date — Attic is still on screen, with a card at the bottom left: "Nothing recognized for 3 minutes. The next song may be playing." and a "What's playing?" button. The status pill reads Last matched 3 min ago with an amber dot.](screenshots/kiosk-out-of-date.png)
+
+What it means: the song on screen should be over by now and the system hasn't recognized anything since, so the next one may be playing. When it doesn't know how long the song is, it says so after two minutes without recognizing anything.
+
+What to do: tap **What's playing?** and pick the track, or wait. The note goes away as soon as something is recognized.
 
 ## The bootstrap journey
 
@@ -119,7 +129,9 @@ The status pill at the top right always tells you which source is live: `VINYL`,
 
 ### "It's showing the wrong track"
 
-Tap **Something wrong?** (the segment to the right of the status pill). Pick **Wrong track** from the sheet — you'll be taken to the manual identify flow where you can pick the right track from the tracklist. The wrong track's recent fingerprints get flagged and won't be trusted next time.
+Tap **Something wrong?** (the segment to the right of the status pill). Pick **Wrong track** from the sheet — you'll be taken to the manual identify flow where you can pick the right track from the tracklist. Your pick holds until the song ends, and you can take it back with **Undo**.
+
+If the system keeps taking one track for another, it may have learned the wrong audio for it. While that track is on screen, tap **Something wrong?** → **Forget what I taught the system here**. That deletes everything learned for that one track, and it learns again the next time you pick it.
 
 ### "It's stuck on 'Identifying record'"
 
@@ -130,7 +142,7 @@ Two possibilities:
 
 ### "The display says one track but I'm hearing another"
 
-Most likely cause: a wrong tap earlier in the session pinned the wrong track. Tap **Something wrong?** → **Wrong track** and pick the correct one.
+If you picked it yourself, tap **Undo**. Otherwise tap the right track in the list, or **Something wrong?** → **Wrong track** when it's on another side.
 
 If this happens repeatedly: the system's idea of which album is on the turntable might be wrong. Lift the needle for ~3 minutes (the kiosk will go idle), then drop it again. Idle reset clears the album lock so identification starts fresh.
 
@@ -148,11 +160,11 @@ Tap **Something wrong?** → **Change album art**. You can pick from alternative
 
 ## What NOT to do
 
-- **Don't tap the BEST GUESS card if you don't know the answer.** Tap "Pick a track manually" instead — that route is designed to handle uncertainty. A wrong "Yes, that's X" tap poisons the local fingerprint database with audio labeled as the wrong track, and that takes future plays to recover from.
+- **Don't tap the BEST GUESS card if you don't know the answer.** Tap "Pick a track manually" instead — that route is designed to handle uncertainty. A wrong "Yes, that's X" tap teaches the system the wrong name for that audio until you tap **Undo**.
 
 - **Don't drop a new record before the previous one is fully off the platter.** The cascade can get confused if it captures mid-transition audio while the album lock is still on the previous record. Lift fully, wait 5 seconds, then drop the new one.
 
-- **Don't tap rapidly through multiple BEST GUESS cards.** Each tap commits a track and starts fingerprint promotion. Read the card, tap once, wait for the "Just Confirmed" state to clear before considering the next.
+- **Don't tap rapidly through multiple BEST GUESS cards.** Each tap commits a track and starts fingerprint promotion. Read the card and tap once; if it was the wrong one, tap **Undo**.
 
 ## The big idea
 
