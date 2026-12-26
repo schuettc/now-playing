@@ -190,6 +190,14 @@ def _pick_id(payload: dict) -> int | None:
     return (payload.get("pick") or {}).get("id")
 
 
+def _pick_was_undone(conn: sqlite3.Connection, payload: dict) -> bool:
+    """True for a play still on its way when its pick was undone."""
+    return conn.execute(
+        "SELECT 1 FROM corrections WHERE id = ? AND undone_at IS NOT NULL",
+        (_pick_id(payload),),
+    ).fetchone() is not None
+
+
 def _row_matches(row: sqlite3.Row, payload: dict) -> bool:
     """Coalesce-target check. Title is the strong key. release_id, artist,
     album, and track_position are wildcard-compared so None→value enrichment
@@ -366,6 +374,8 @@ def _write_play_row(
     """
     global _paused_track
     with _conn() as conn:
+        if _pick_was_undone(conn, payload):
+            return None
         last = conn.execute(
             "SELECT * FROM plays ORDER BY started_at DESC, id DESC LIMIT 1"
         ).fetchone()

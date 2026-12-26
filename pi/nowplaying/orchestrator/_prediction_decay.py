@@ -175,6 +175,7 @@ class _DecayMixin:
         if action is not side_timeline.Action.ADVANCE:
             return False
         state.song_began_at = None
+        state.song_is_over()
         start = iso_z(tl.started_at)
         log.info(
             "timeline: advance side=%s position=%s start=%s (run-out)",

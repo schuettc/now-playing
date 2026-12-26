@@ -21,7 +21,7 @@ from nowplaying.orchestrator.prediction import (
 )
 
 if TYPE_CHECKING:
-    from nowplaying.orchestrator.state import Aside, State
+    from nowplaying.orchestrator.state import Aside, Before, State
 
 log = logging.getLogger("nowplaying.main")
 
@@ -137,13 +137,20 @@ def _payload_with_lengths(payload: dict, known: dict[str, int]) -> dict:
     return out
 
 
-def _give_lengths(held: "State | Aside", release_id: int, known: dict[str, int]) -> None:
-    """Fill in the lengths of whatever ``held`` keeps of the release."""
-    lv, predicted = held.last_vinyl, held.predicted_position
-    if lv is not None and lv.get("release_id") == release_id:
-        held.last_vinyl = _payload_with_lengths(lv, known)
-    if predicted is not None and predicted.get("release_id") == release_id:
-        held.predicted_position = _with_length(predicted, known)
+def _give_lengths(held: "State | Aside | Before", release_id: int, known: dict[str, int]) -> None:
+    """Fill in the lengths of whatever ``held`` keeps of the release, also
+    for going back to."""
+    def of_release(what: dict | None) -> bool:
+        return what is not None and what.get("release_id") == release_id
+
+    for before in getattr(held, "undo_stack", ()):
+        _give_lengths(before, release_id, known)
+        if of_release(before.shown):
+            before.shown = _payload_with_lengths(before.shown, known)
+    if of_release(held.last_vinyl):
+        held.last_vinyl = _payload_with_lengths(held.last_vinyl, known)
+    if of_release(held.predicted_position):
+        held.predicted_position = _with_length(held.predicted_position, known)
     tl, pick = held.side_timeline, held.pick
     if tl is not None and tl.release_id == release_id:
         tl.tracks = [_with_length(t, known) for t in tl.tracks]

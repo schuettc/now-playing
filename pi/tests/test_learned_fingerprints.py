@@ -1,7 +1,6 @@
-"""Tests for the clear-learned-fingerprints feature:
+"""Tests for the learned fingerprints of one track:
 
   - vinyl.fingerprint helpers: ``count_refs_for_track``, ``delete_refs_for_track``
-  - POST /control/clear-fingerprints endpoint
   - PublishEnrichmentMixin._attach_learned_fingerprint_count
 
 All DB tests hit a real sqlite file (per the project's testing memory:
@@ -9,21 +8,16 @@ mock-vs-prod divergence has burned us before).
 """
 from __future__ import annotations
 
-import asyncio
-import json
 import sqlite3
 import sys
 from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-from aiohttp import web
 
 _PI_ROOT = Path(__file__).resolve().parents[1]
 if str(_PI_ROOT) not in sys.path:
     sys.path.insert(0, str(_PI_ROOT))
 
-from nowplaying.control.clear_fingerprints import clear_fingerprints  # noqa: E402
 from nowplaying.vinyl import fingerprint as fp  # noqa: E402
 
 
@@ -40,22 +34,6 @@ def _seed_refs(db_path: Path, rows: list[tuple[int, str, float]]) -> None:
             "VALUES (?, ?, ?, '2026-05-22T00:00:00Z')",
             rows,
         )
-
-
-def _mk_request(db_path: Path, body):
-    app = {"fp_db_path": db_path}
-    req = MagicMock(spec=web.Request)
-    req.app = app
-    req.json = AsyncMock(return_value=body)
-    return req
-
-
-def _decode(resp: web.Response) -> dict:
-    return json.loads(resp.body.decode())
-
-
-def _run(coro):
-    return asyncio.run(coro)
 
 
 @pytest.fixture
@@ -98,6 +76,14 @@ def test_delete_refs_returns_zero_when_db_missing(tmp_path: Path):
     assert fp.delete_refs_for_track(123, "A1", db_path=missing) == 0
 
 
+def test_delete_refs_returns_zero_when_fingerprints_were_never_on(tmp_path: Path):
+    """The file can exist with no tables in it: they are made at a start
+    with fingerprints on."""
+    db = tmp_path / "fingerprint.db"
+    db.touch()
+    assert fp.delete_refs_for_track(100, "A1", db) == 0
+
+
 def test_delete_refs_returns_zero_for_empty_cohort(fp_db: Path):
     assert fp.delete_refs_for_track(123, "A1", db_path=fp_db) == 0
 
@@ -133,69 +119,6 @@ def test_delete_refs_cascades_fp_hashes(fp_db: Path):
     fp.delete_refs_for_track(123, "A1", db_path=fp_db)
     with sqlite3.connect(fp_db) as conn:
         assert conn.execute("SELECT COUNT(*) FROM fp_hashes").fetchone()[0] == 0
-
-
-# ── POST /control/clear-fingerprints ────────────────────────────────────
-
-
-def test_endpoint_clears_cohort_and_returns_count(fp_db: Path):
-    _seed_refs(fp_db, [
-        (123, "A1", 0.0),
-        (123, "A1", 12.0),
-        (123, "A2", 0.0),
-    ])
-    req = _mk_request(fp_db, {"release_id": 123, "track_position": "A1"})
-    resp = _run(clear_fingerprints(req))
-    assert resp.status == 200
-    body = _decode(resp)
-    assert body == {"ok": True, "cleared": 2}
-    assert fp.count_refs_for_track(123, "A1", db_path=fp_db) == 0
-    assert fp.count_refs_for_track(123, "A2", db_path=fp_db) == 1
-
-
-def test_endpoint_returns_zero_when_no_refs(fp_db: Path):
-    req = _mk_request(fp_db, {"release_id": 999, "track_position": "B2"})
-    resp = _run(clear_fingerprints(req))
-    assert resp.status == 200
-    body = _decode(resp)
-    assert body == {"ok": True, "cleared": 0}
-
-
-def test_endpoint_rejects_missing_release_id(fp_db: Path):
-    req = _mk_request(fp_db, {"track_position": "A1"})
-    resp = _run(clear_fingerprints(req))
-    assert resp.status == 400
-    body = _decode(resp)
-    assert body["ok"] is False
-    assert "release_id" in body["error"]
-
-
-def test_endpoint_rejects_missing_track_position(fp_db: Path):
-    req = _mk_request(fp_db, {"release_id": 123})
-    resp = _run(clear_fingerprints(req))
-    assert resp.status == 400
-    assert _decode(resp)["ok"] is False
-
-
-def test_endpoint_rejects_empty_track_position(fp_db: Path):
-    req = _mk_request(fp_db, {"release_id": 123, "track_position": ""})
-    resp = _run(clear_fingerprints(req))
-    assert resp.status == 400
-
-
-def test_endpoint_rejects_non_int_release_id(fp_db: Path):
-    req = _mk_request(fp_db, {"release_id": "123", "track_position": "A1"})
-    resp = _run(clear_fingerprints(req))
-    assert resp.status == 400
-
-
-def test_endpoint_rejects_malformed_json(fp_db: Path):
-    app = {"fp_db_path": fp_db}
-    req = MagicMock(spec=web.Request)
-    req.app = app
-    req.json = AsyncMock(side_effect=ValueError("bad json"))
-    resp = _run(clear_fingerprints(req))
-    assert resp.status == 400
 
 
 # ── PublishEnrichmentMixin._attach_learned_fingerprint_count ────────────

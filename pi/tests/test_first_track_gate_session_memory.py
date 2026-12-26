@@ -3,8 +3,8 @@
 The gate must reject pins that land after a *different* track was
 recognized since the last audible-edge (needle drop). Without per-session
 memory, the gate only inspects the current `state.last_vinyl` snapshot —
-which by gate-check time has already been overwritten to the pin's
-position by `_apply_pin_to_locked`, so the comparison is always pin==pin
+which by gate-check time already shows the pick's
+position, so the comparison is always pin==pin
 and the gate erroneously passes for mid-side post-predicted-advance pins.
 
 See docs/features/first-track-gate-misses-predicted-advance/.
@@ -26,7 +26,7 @@ if str(_PI_ROOT) not in sys.path:
 from nowplaying.control._shared import (  # noqa: E402
     _is_fresh_side_first_track_for_pin,
 )
-from nowplaying.control.pin_track import _schedule_pin_backfill  # noqa: E402
+from nowplaying.control.playing import _learn_from_clips_before  # noqa: E402
 from nowplaying.orchestrator.pick import Pick  # noqa: E402
 from nowplaying.orchestrator.state import State  # noqa: E402
 
@@ -58,8 +58,8 @@ def test_gate_passes_when_only_pin_position_recognized_this_session():
 def test_gate_rejects_when_a_different_track_was_recognized_since_edge():
     """Mid-side post-predicted-advance: audible edge fired, Shazam
     confirmed Pillowhead (B5), predicted-advance moved to Blank (B6),
-    user pins B6. By gate-check time `_apply_pin_to_locked` has set
-    `last_vinyl["track_position"]` to B6, so the snapshot-only check
+    user pins B6. By gate-check time
+    `last_vinyl["track_position"]` is B6, so the snapshot-only check
     passes — but the session has seen B5, so the gate must reject.
     """
     state = State()
@@ -86,10 +86,7 @@ def test_gate_passes_when_session_set_empty_and_snapshot_matches():
 async def _run_schedule(state, *, release_id, track_position, prior_track_position):
     now = datetime.now(timezone.utc)
     state.pick = Pick(7, release_id, track_position, now, now, 200.0)
-    _schedule_pin_backfill(
-        state, release_id, track_position, duration_s=200.0,
-        prior_track_position=prior_track_position,
-    )
+    _learn_from_clips_before(state, 200.0, prior_position=prior_track_position)
     await asyncio.sleep(0)
 
 
@@ -104,14 +101,13 @@ def test_pin_backfill_uses_predicted_transition_boundary_after_prior_recognition
     """
     now = int(time.time())
     state = State()
-    # By gate-check time, `_apply_pin_to_locked` has already set the
-    # last_vinyl track_position to the pin's position (B6).
+    # By gate-check time last_vinyl shows the pick's position (B6).
     state.last_vinyl = {"release_id": 100, "track_position": "B6"}
     state.recent_audible_edges = [_audible_edge(now - 90)]
     state.last_shazam_match_unix_ts = now - 30
     state.tracks_seen_since_audible_edge = {"B5", "B6"}
     with patch(
-        "nowplaying.control.pin_track.promotion.schedule_backfill_promotions",
+        "nowplaying.control.playing.promotion.schedule_backfill_promotions",
         new=AsyncMock(return_value=1),
     ) as mock_backfill:
         asyncio.run(_run_schedule(

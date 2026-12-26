@@ -97,10 +97,9 @@ def _connect(db_path: Path) -> sqlite3.Connection:
     return conn
 
 
-def _has_correction_id(conn: sqlite3.Connection) -> bool:
-    return any(
-        r[1] == "correction_id" for r in conn.execute("PRAGMA table_info(fp_refs)")
-    )
+def _ref_columns(conn: sqlite3.Connection) -> set[str]:
+    """The columns of fp_refs; none when fingerprints have never been on."""
+    return {r[1] for r in conn.execute("PRAGMA table_info(fp_refs)")}
 
 
 def init_db(db_path: Path = DEFAULT_DB_PATH) -> None:
@@ -133,7 +132,7 @@ def init_db(db_path: Path = DEFAULT_DB_PATH) -> None:
             CREATE INDEX IF NOT EXISTS idx_fp_hashes_ref
               ON fp_hashes(ref_id);
         """)
-        if not _has_correction_id(conn):
+        if "correction_id" not in _ref_columns(conn):
             conn.execute("ALTER TABLE fp_refs ADD COLUMN correction_id INTEGER")
 
 
@@ -514,7 +513,7 @@ def forget_correction(
         if not db_path.exists():
             return 0
         with contextlib.closing(_connect(db_path)) as conn:
-            if not _has_correction_id(conn):
+            if "correction_id" not in _ref_columns(conn):
                 return 0  # fingerprints have not been on since the column came
             return conn.execute(
                 "DELETE FROM fp_refs WHERE correction_id = ?", (correction_id,),
@@ -554,6 +553,8 @@ def delete_refs_for_track(
     if not db_path.exists():
         return 0
     with _DB_LOCK, contextlib.closing(_connect(db_path)) as conn:
+        if not _ref_columns(conn):
+            return 0
         cur = conn.execute(
             "DELETE FROM fp_refs WHERE release_id = ? AND track_position = ?",
             (release_id, track_position),

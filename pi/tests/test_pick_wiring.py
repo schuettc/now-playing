@@ -77,6 +77,7 @@ class Pi:
         )
         self.state.sonos_source = "vinyl"
         self.plays: list[dict] = []
+        self.fp_db = Path("/nonexistent/fingerprint.db")
 
     @property
     def shown(self) -> dict:
@@ -101,18 +102,31 @@ class Pi:
         ):
             yield self
 
-    async def _post(self, handler, body: dict) -> dict:
+    async def post(self, handler, body, *, status: int = 200) -> dict:
         req = mock.MagicMock()
-        req.app = {"state": self.state, "broadcaster": self.bcast}
-        req.json = mock.AsyncMock(return_value=body)
+        req.app = {
+            "state": self.state, "broadcaster": self.bcast, "fp_db_path": self.fp_db,
+        }
+        req.json = mock.AsyncMock(
+            **({"side_effect": body} if isinstance(body, Exception) else {"return_value": body}),
+        )
         resp = await handler(req)
-        assert resp.status == 200, resp.text
+        assert resp.status == status, resp.text
         return json.loads(resp.text)
 
-    async def pick(self, position: str, rid: int = RID) -> None:
-        await self._post(
-            control.identify_clip, {"release_id": rid, "track_position": position},
+    async def pick(self, position: str, rid: int = RID) -> int:
+        said = await self.post(
+            control.say_playing, {"release_id": rid, "track_position": position},
         )
+        assert said == {"ok": True, "correction_id": said["correction_id"]}
+        return said["correction_id"]
+
+    async def record(self, rid: int = RID) -> int:
+        return (await self.post(control.say_playing, {"release_id": rid}))["correction_id"]
+
+    async def undo(self, correction_id: int | None = None, **kw) -> dict:
+        body = {} if correction_id is None else {"correction_id": correction_id}
+        return await self.post(control.undo, body, **kw)
 
     async def shazam(self, position: str, rid: int = RID, *, taken_ago: float | None = None) -> None:
         rel = RECORDS[rid]
@@ -641,7 +655,7 @@ async def test_a_gap_that_belongs_to_a_boundary_already_passed_moves_the_picks_s
 async def test_a_picked_record_holds_while_its_tracks_are_followed():
     with _pi() as pi:
         await pi.shazam("5", rid=OTHER_RID)
-        await pi._post(control.select_release, {"release_id": RID})
+        await pi.record()
         assert pi.state.pick.track_position is None
         assert pi.shown["release_id"] == RID
         assert pi.shown["title"] == "Metal Detector"
@@ -660,7 +674,7 @@ async def test_a_picked_record_holds_while_its_tracks_are_followed():
 async def test_a_picked_record_holds_through_a_gap_and_follows_it():
     with _pi() as pi:
         await pi.shazam("A4")
-        await pi._post(control.select_release, {"release_id": RID})
+        await pi.record()
         pi.later(105)
         await pi.quiet()
         assert pi.shown["track_position"] == "A5"
@@ -673,5 +687,5 @@ async def test_picking_only_the_record_keeps_the_songs_start():
     with _pi() as pi:
         await pi.shazam("A4")
         shown_start = pi.shown["track_started_at"]
-        await pi._post(control.select_release, {"release_id": RID})
+        await pi.record()
         assert pi.shown["track_started_at"] == shown_start

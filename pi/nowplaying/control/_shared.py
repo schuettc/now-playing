@@ -6,6 +6,8 @@ import logging
 import time
 from datetime import datetime, timedelta, timezone
 
+from aiohttp import web
+
 from nowplaying import art_cache
 from nowplaying.history import corrections
 from nowplaying.orchestrator._prediction_advance import (
@@ -33,6 +35,34 @@ _AUDIBLE_EDGE_MAX_AGE_S = 60.0
 # predicted-advance latency path. Beyond this, the boundary is stale
 # (e.g. user reopened the kiosk hours later) — fall back to 0.0.
 _FIRST_MISS_MAX_AGE_S = 300.0
+
+
+def refuse(status: int, reason: str) -> web.Response:
+    """A refusal: one word the screens can act on. Nothing has changed."""
+    return web.json_response({"ok": False, "reason": reason}, status=status)
+
+
+def not_ready() -> web.Response:
+    return refuse(503, "not-ready")
+
+
+async def read_body(request: web.Request) -> dict | None:
+    """The request's JSON object, or None when it isn't one."""
+    try:
+        body = await request.json()
+    except ValueError:
+        return None
+    return body if isinstance(body, dict) else None
+
+
+def whole_number(body: dict, name: str) -> int | None:
+    value = body.get(name)
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def words(body: dict, name: str) -> str | None:
+    value = body.get(name)
+    return value if isinstance(value, str) and value.strip() else None
 
 
 def _last_audible_edge(state) -> dict | None:
@@ -243,7 +273,7 @@ def _now_iso() -> str:
 async def _safe_art_fetch(release_id: int, artist: str, album: str) -> None:
     """Fire-and-forget wrapper around ``art_cache.maybe_cache``.
 
-    Lets ``identify_clip`` schedule the MusicBrainz Cover Art Archive lookup
+    Lets a pick schedule the MusicBrainz Cover Art Archive lookup
     via ``asyncio.create_task`` without risking an unhandled-exception
     warning if the upstream call blows up in some unexpected way. The
     helper itself already swallows the expected error classes; this is
@@ -253,17 +283,18 @@ async def _safe_art_fetch(release_id: int, artist: str, album: str) -> None:
         await art_cache.maybe_cache(release_id, artist, album)
     except Exception as e:  # noqa: BLE001 — log+swallow is the contract
         log.warning(
-            "identify art-fetch failed for release=%s: %r", release_id, e
+            "pick art-fetch failed for release=%s: %r", release_id, e
         )
 
 
 def _tracklist_from_release(rel: dict) -> list[dict]:
-    """Project a discogs_catalog release row into the tracklist shape next_track expects."""
+    """A catalog release's tracks in the shape payloads carry them."""
     return [
         {
             "position": t["position"],
             "side": t.get("side") or (t["position"][:1] if t.get("position") else ""),
             "title": t["title"],
+            "clean_title": t.get("clean_title"),
             "duration_seconds": t.get("duration_seconds"),
         }
         for t in (rel.get("tracks") or [])
@@ -278,9 +309,9 @@ def _maybe_schedule_art_fetch(rid: int, payload: dict) -> None:
         asyncio.create_task(_safe_art_fetch(rid, art_artist, art_album))
 
 
-def _shown_identity(bcast) -> dict | None:
-    """The track on screen from a record, or None: what a correction made
-    now corrects."""
+def _shown_from_record(bcast) -> dict | None:
+    """The payload on screen when it is a track from a record, else None:
+    what a correction made now corrects."""
     last = bcast.last
     if not isinstance(last, dict) or not last.get("title"):
         return None
@@ -292,7 +323,7 @@ async def _save_correction(
 ) -> int:
     return await asyncio.to_thread(
         corrections.add, kind, release_id=release_id,
-        track_position=track_position, before=_shown_identity(bcast),
+        track_position=track_position, before=_shown_from_record(bcast),
     )
 
 
@@ -351,19 +382,14 @@ def _song_started_at(
 
 def _set_pick(
     state, bcast, correction_id: int, rid: int, pos: str | None, duration_s: float | None,
-    *, reliable_position_s: float | None = None, started_at: datetime | None = None,
+    *, reliable_position_s: float | None = None,
 ) -> Pick:
     """Make the track (or with no ``pos`` only the record) the user named
     the pick, in place of any before it, and make the timeline follow it.
-    ``state.last_vinyl`` already shows it.
-
-    ``started_at`` is given when the user has said the song starts now.
-    """
+    ``state.last_vinyl`` already shows it."""
     now = datetime.now(timezone.utc)
     duration_s = float(duration_s) if duration_s else None
-    if started_at is not None:
-        state.song_began_at = started_at
-    elif pos is not None:
+    if pos is not None:
         state.song_began_at = _song_began_at(state, rid, pos, now)
         started_at = _song_started_at(
             state, rid, pos, duration_s, now, reliable_position_s,
@@ -374,11 +400,10 @@ def _set_pick(
             state.song_began_at = None  # longer ago than the song is
     else:
         started_at = now
-    state.end_pick("changed")
-    state.pick = Pick(
+    state.replace_pick(Pick(
         correction_id=correction_id, release_id=rid, track_position=pos,
         picked_at=now, started_at=started_at, duration_s=duration_s,
-    )
+    ))
     if pos is not None:
         # A pick is a recognition: a later pick on this side must not take
         # its own track for the first one of the side.

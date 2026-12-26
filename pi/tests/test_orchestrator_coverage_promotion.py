@@ -375,7 +375,7 @@ async def test_a_pick_goes_before_an_anchor(orch, monkeypatch):
     with mock.patch("asyncio.create_task"):
         await orch._schedule_coverage_promotion(_FAKE_WAV, _MUSIC_LEVEL)
 
-    # Pick path: elapsed_s=30 from _make_pin. Anchor's 190 would be wrong.
+    # Pick path: elapsed_s=30 from _pick. Anchor's 190 would be wrong.
     assert spy_args["track_position_s"] == pytest.approx(30.0, abs=1), (
         "pick path must take precedence — track_position_s should be the pick's elapsed, "
         f"not the anchor's derived position. got {spy_args['track_position_s']}"

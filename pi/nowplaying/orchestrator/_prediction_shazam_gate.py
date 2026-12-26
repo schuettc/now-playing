@@ -232,10 +232,11 @@ class _ShazamGateMixin:
         self, release_id: int | None, position: str | None, title: str | None,
     ) -> None:
         """Before a match is published: when it names another track than the
-        one on screen, the song that ``song_began_at`` marks is over. The
-        first match after sound came back only names the song that began."""
+        one on screen, the song that ``song_began_at`` marks is over, and so
+        is the way back through its corrections. The first match after sound
+        came back, or after only a record was picked, just names the song."""
         state, lv = self.state, self.state.last_vinyl
-        if lv is None:
+        if lv is None or not lv.get("title"):
             return
         shown_at = (state.predicted_position or lv).get("track_position")
         if (lv.get("release_id"), shown_at) == (release_id, position):
@@ -249,6 +250,7 @@ class _ShazamGateMixin:
         )
         if _normalize(shown_title or "") != _normalize(title or ""):
             state.song_began_at = None
+            state.song_is_over()
 
     async def _idle_after_delay(self, delay_s: float, source: str) -> None:
         """Unified idle timer for both the vinyl silence-driven path

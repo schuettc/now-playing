@@ -432,6 +432,7 @@ class SonosHandlersMixin:
             state.song_began_at = tl.started_at
             if state.picked_track is not None:
                 state.end_pick("gap")
+            state.song_is_over()
             if action is side_timeline.Action.FLIP:
                 log.info(
                     "timeline: flip side=%s position=%s", tl.side, tl.position,

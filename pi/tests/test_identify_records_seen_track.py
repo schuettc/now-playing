@@ -17,7 +17,7 @@ import sys
 import time
 from datetime import datetime, timezone
 from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -27,7 +27,6 @@ _PI_ROOT = Path(__file__).resolve().parents[1]
 if str(_PI_ROOT) not in sys.path:
     sys.path.insert(0, str(_PI_ROOT))
 
-from nowplaying import control  # noqa: E402
 from nowplaying.control._shared import (  # noqa: E402
     _is_fresh_side_first_track_for_pin,
     _no_other_track_seen,
@@ -44,14 +43,6 @@ def _audible_edge(ts_unix: int) -> dict:
         ),
         "_ts_mono": 0.0,
     }
-
-
-def _mk_request(state, body):
-    app = {"state": state, "broadcaster": MagicMock(publish=AsyncMock())}
-    req = MagicMock()
-    req.app = app
-    req.json = AsyncMock(return_value=body)
-    return req
 
 
 # ── unit: _set_pick records the position ──────────────────
@@ -105,47 +96,3 @@ def test_first_track_still_first_track_after_identify():
     state = asyncio.run(_run())
     assert _no_other_track_seen(state, "A1") is True
     assert _is_fresh_side_first_track_for_pin(state, 100, "A1") is True
-
-
-# ── integration: both endpoint paths populate the set ─────────────────
-
-
-def test_identify_clip_records_seen_track():
-    """The full identify_clip endpoint records the pinned position."""
-    state = State()
-    rel = {
-        "title": "Pack Up the Cats", "artist": "Local H",
-        "tracks": [
-            {"position": "A1", "side": "A", "title": "Cha!",
-             "duration_seconds": 30},
-        ],
-    }
-    with patch.object(control.discogs_catalog, "get_release", return_value=rel), \
-         patch.object(control, "_safe_art_fetch", new=AsyncMock()):
-        req = _mk_request(state, {"release_id": 100, "track_position": "A1"})
-        asyncio.run(control.identify_clip(req))
-    assert "A1" in state.tracks_seen_since_audible_edge
-
-
-def test_pin_track_records_seen_track():
-    """The full pin_track endpoint records the canonical pinned position."""
-    from nowplaying.control.pin_track import pin_track
-
-    state = State()
-    state.last_vinyl = {
-        "release_id": 100, "track_position": "A1",
-        "tracklist": [
-            {"position": "A1", "side": "A", "title": "Cha!",
-             "duration_seconds": 30},
-            {"position": "A2", "side": "A", "title": "All the Kids Are Right",
-             "duration_seconds": 200},
-        ],
-        "artist": "Local H", "album": "Pack Up the Cats",
-    }
-    with patch(
-        "nowplaying.control.pin_track.promotion.schedule_backfill_promotions",
-        new=AsyncMock(return_value=0),
-    ), patch.object(control, "_safe_art_fetch", new=AsyncMock()):
-        req = _mk_request(state, {"release_id": 100, "track_position": "A2"})
-        asyncio.run(pin_track(req))
-    assert "A2" in state.tracks_seen_since_audible_edge

@@ -9,8 +9,7 @@ from unittest import mock
 import pytest
 
 from nowplaying.control._shared import _set_pick
-from nowplaying.control.identify import _apply_identify_state
-from nowplaying.control.pin_track import _schedule_pin_backfill
+from nowplaying.control.playing import _learn_from_clips_before
 from nowplaying.orchestrator import side_timeline
 from nowplaying.orchestrator.pick import Pick
 from nowplaying.orchestrator.state import State
@@ -130,12 +129,10 @@ async def _learned_since(
     now = datetime.now(timezone.utc)
     state.pick = Pick(7, 100, position, now, now, 77.0)
     with mock.patch(
-        "nowplaying.control.pin_track.promotion.schedule_backfill_promotions",
+        "nowplaying.control.playing.promotion.schedule_backfill_promotions",
         new=mock.AsyncMock(),
     ) as learn:
-        _schedule_pin_backfill(
-            state, 100, position, 77.0, prior_track_position=prior, **kw,
-        )
+        _learn_from_clips_before(state, 77.0, prior_position=prior, **kw)
         await asyncio.sleep(0)
     if not learn.called:
         return None
@@ -191,16 +188,3 @@ async def test_the_first_track_of_a_fresh_side_counts_from_the_needle():
     state = _state("B5", recent_audible_edges=[edge])
     assert await _learned_since(state, "B5", "B5") == pytest.approx(72, abs=1)
 
-    # Identified from the search page, more than a minute in.
-    state = _state("B5", recent_audible_edges=[edge])
-    with mock.patch(
-        "nowplaying.control.identify.promotion.schedule_backfill_promotions",
-        new=mock.AsyncMock(),
-    ) as learn:
-        _apply_identify_state(
-            state, dict(state.last_vinyl), 100, "B5", TRACKS[0], 7,
-            mock.MagicMock(last=None),
-        )
-        await asyncio.sleep(0)
-    assert learn.call_args.kwargs["correction_id"] == 7
-    assert (_ago(0) - state.pick.started_at).total_seconds() == pytest.approx(72, abs=2)

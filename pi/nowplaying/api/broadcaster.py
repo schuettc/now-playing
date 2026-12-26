@@ -164,9 +164,8 @@ class Broadcaster:
                 )
                 return False
             # Why: snapshot the payload so later in-place mutations by callers
-            # (e.g. pin_track mutates state.last_vinyl, which orchestrator
-            # publishes by reference) don't retroactively change our notion
-            # of "last published" and make the next publish look redundant.
+            # (the orchestrator publishes state.last_vinyl by reference) don't
+            # retroactively change our notion of "last published" and make the next publish look redundant.
             self._last = dict(payload)
             clients = list(self._clients)
         log.info(

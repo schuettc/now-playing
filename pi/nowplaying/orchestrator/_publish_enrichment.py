@@ -128,7 +128,8 @@ class PublishEnrichmentMixin:
         )
         state.last_published_identity = identity
 
-    def _attach_learned_fingerprint_count(self, payload: dict) -> None:
+    @staticmethod
+    def _attach_learned_fingerprint_count(payload: dict) -> None:
         """Stamp ``learned_fingerprint_count`` for payloads with a
         ``(release_id, track_position)`` identity.
 

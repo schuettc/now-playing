@@ -3,34 +3,102 @@ from __future__ import annotations
 
 import asyncio
 import collections
+import copy
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import TYPE_CHECKING
 
+from nowplaying.orchestrator.pick import Pick, time_is_up
+
 if TYPE_CHECKING:
-    from nowplaying.orchestrator.pick import Pick
     from nowplaying.orchestrator.side_timeline import SideTimeline
 
 log = logging.getLogger("nowplaying.main")
 
 
 @dataclass
-class Aside:
-    """A pick and what was on screen with it, kept while another source
-    plays, in case the turntable is back soon."""
-    left_at: datetime
-    pick: "Pick"
+class Before:
+    """What was playing, as far as the Pi knew, when a correction was made:
+    what undoing it goes back to."""
+    correction_id: int
+    shown: dict | None  # the payload on screen
+    pick: "Pick | None"
     last_vinyl: dict | None
     predicted_position: dict | None
     side_timeline: "SideTimeline | None"
     song_began_at: datetime | None
     track_started_at: str | None
+
+    def shown_track(self) -> tuple:
+        return _track_of(self)
+
+
+def _track_of(held) -> tuple:
+    lv = held.last_vinyl or {}
+    at = held.predicted_position or lv
+    return lv.get("release_id"), at.get("track_position"), lv.get("title")
+
+
+class _Corrected:
+    """What the state and a session set aside have in common: the pick, the
+    screen it is on, and the way back through this song's corrections."""
+
+    def forget_screen(self, correction_id: int) -> "Before | None":
+        """Take a correction off the way back. One made after it then goes
+        back to what was there before both."""
+        at = next(
+            (i for i, b in enumerate(self.undo_stack) if b.correction_id == correction_id),
+            None,
+        )
+        if at is None:
+            return None
+        before = self.undo_stack.pop(at)
+        if at < len(self.undo_stack):
+            self.undo_stack[at] = replace(
+                before, correction_id=self.undo_stack[at].correction_id,
+            )
+        return before
+
+    def take_back(self, correction_id: int, now: datetime) -> "Before | None":
+        """Undo a pick here. Returns what the screen went back to, or None
+        when it was left alone: the song is over, or a later pick is on it."""
+        before = self.forget_screen(correction_id)
+        holds = self.pick is not None and self.pick.correction_id == correction_id
+        if not holds:
+            return None
+        if before is None:
+            self.pick = None  # only the record is still held
+            return None
+        earlier = before.pick
+        if earlier is not None and time_is_up(earlier, now):
+            earlier = None
+        self.pick = earlier
+        self.last_vinyl = before.last_vinyl
+        self.predicted_position = before.predicted_position
+        self.side_timeline = before.side_timeline
+        self.song_began_at = before.song_began_at
+        self.track_started_at = before.track_started_at
+        return before
+
+
+@dataclass
+class Aside(_Corrected):
+    """A pick and what was on screen with it, kept while another source
+    plays, in case the turntable is back soon."""
+    left_at: datetime
+    pick: "Pick | None"
+    last_vinyl: dict | None
+    predicted_position: dict | None
+    side_timeline: "SideTimeline | None"
+    song_began_at: datetime | None
+    track_started_at: str | None
+    undo_stack: list[Before]
     last_published_identity: tuple
     tracks_seen_since_audible_edge: set[str]
 
 
-class State:  # skylos: ignore SKY-Q501 — State is intentionally the orchestrator's single state container. Splitting it would just scatter mutations across multiple objects passed through every method signature, which is the opposite of the design (one canonical state, mutated in one place per concern). Same rationale as the Orchestrator class's SKY-Q501 suppress.
+class State(_Corrected):  # skylos: ignore SKY-Q501 — State is intentionally the orchestrator's single state container. Splitting it would just scatter mutations across multiple objects passed through every method signature, which is the opposite of the design (one canonical state, mutated in one place per concern). Same rationale as the Orchestrator class's SKY-Q501 suppress.
     """Mutable shared state between Sonos and vinyl tasks."""
 
     def __init__(self) -> None:
@@ -87,18 +155,59 @@ class State:  # skylos: ignore SKY-Q501 — State is intentionally the orchestra
             return self.pick
         return None
 
+    def shown_track(self) -> tuple:
+        """The track on screen, to tell whether it is still the same."""
+        return _track_of(self)
+
+    def remember_screen(self, correction_id: int, shown: dict | None) -> None:
+        """A correction is about to change the screen: keep the way back."""
+        self.undo_stack.append(Before(
+            correction_id=correction_id, shown=shown, pick=self.pick,
+            last_vinyl=copy.deepcopy(self.last_vinyl),
+            predicted_position=copy.copy(self.predicted_position),
+            side_timeline=copy.copy(self.side_timeline),
+            song_began_at=self.song_began_at,
+            track_started_at=self.track_started_at,
+        ))
+
+    def song_is_over(self) -> None:
+        """Another song plays now. Its corrections can still be undone, but
+        no longer change the screen."""
+        self.undo_stack.clear()
+
+    def replace_pick(self, pick: "Pick") -> None:
+        """The user has said something else about the same song."""
+        if self.pick is not None:
+            self._log_end("changed")
+        self.pick = pick
+        self.fingerprint_anchor = None
+
     def end_pick(self, reason: str) -> None:
-        """Let go of the pick. The anchor goes with it: it was set before
-        the pick, on whatever the Pi heard then."""
+        """The picked song is over. The anchor goes with the pick: it was
+        set before it, on whatever the Pi heard then."""
+        self.song_is_over()
         if self.pick is None:
             return
-        log.info(
-            "pick ended: reason=%s correction=%s release=%s pos=%s",
-            reason, self.pick.correction_id, self.pick.release_id,
-            self.pick.track_position,
-        )
+        self._log_end(reason)
         self.pick = None
         self.fingerprint_anchor = None
+
+    def take_back(self, correction_id: int, now: datetime) -> Before | None:
+        undone = self.pick
+        before = super().take_back(correction_id, now)
+        if undone is not None and self.pick is not undone:
+            self._log_end("undone", undone)
+            self.fingerprint_anchor = None
+            self.pending_guess = None
+            self.last_vinyl_confidence_set_at = asyncio.get_running_loop().time()
+        return before
+
+    def _log_end(self, reason: str, pick: "Pick | None" = None) -> None:
+        pick = pick or self.pick
+        log.info(
+            "pick ended: reason=%s correction=%s release=%s pos=%s",
+            reason, pick.correction_id, pick.release_id, pick.track_position,
+        )
 
     def set_pick_aside(self, now: datetime) -> None:
         """Another source is taking over: keep the pick and its screen for
@@ -114,8 +223,9 @@ class State:  # skylos: ignore SKY-Q501 — State is intentionally the orchestra
             track_started_at=self.track_started_at,
             last_published_identity=self.last_published_identity,
             tracks_seen_since_audible_edge=set(self.tracks_seen_since_audible_edge),
+            undo_stack=self.undo_stack,
         )
-        self.pick = None
+        self.pick, self.undo_stack = None, []
 
     def bring_pick_back(self, *, holds: bool, now_mono: float) -> None:
         """The turntable is back: put the pick and its screen where they
@@ -127,6 +237,7 @@ class State:  # skylos: ignore SKY-Q501 — State is intentionally the orchestra
         if not holds:
             self.end_pick("source")
             return
+        self.undo_stack = aside.undo_stack
         self.last_vinyl = aside.last_vinyl
         self.last_vinyl_confidence_set_at = now_mono
         self.predicted_position = aside.predicted_position
@@ -168,7 +279,7 @@ class State:  # skylos: ignore SKY-Q501 — State is intentionally the orchestra
         self.capture_emit_paused: bool = False
         # Monotonic timestamp (asyncio loop time) of the most recent confident
         # recognition that set last_vinyl. Stamped at Shazam+release hits,
-        # F3/F4 fingerprint hits, and user identify/select-release. Used by the
+        # F3/F4 fingerprint hits, and the user's picks. Used by the
         # state-decay path to clear last_vinyl after STATE_DECAY_S of silence.
         # None means last_vinyl was set by a path that did not stamp confidence
         # (e.g. Sonos airplay/streaming) — those are never decayed.
@@ -219,6 +330,9 @@ class State:  # skylos: ignore SKY-Q501 — State is intentionally the orchestra
         # What the user said is playing, until it ends (see
         # orchestrator/pick.py for how). Set by the control endpoints.
         self.pick: "Pick | None" = None
+        # The way back through the corrections made during this song, oldest
+        # first. Emptied when the song is over.
+        self.undo_stack: list[Before] = []
         # The last pick and its screen while another source plays.
         self.aside: Aside | None = None
         # When the song playing now began, when a gap or the first sound of
@@ -277,7 +391,7 @@ class State:  # skylos: ignore SKY-Q501 — State is intentionally the orchestra
         #   {position, title, confidence, source, alt?}
         # See docs/features/llm-track-guess/.
         self.pending_guess: dict | None = None
-        # Guesses the user has rejected via `POST /api/dismiss-guess`,
+        # Guesses the user has rejected via `POST /api/playing`,
         # keyed by `(release_id, track_position) -> monotonic_ts`.
         # `_compute_track_guess` consults this set and returns None
         # for any (rid, pos) still within `DISMISSED_GUESS_TTL_S`.
