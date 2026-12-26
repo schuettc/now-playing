@@ -1,12 +1,8 @@
+import { nowPlaying } from '@/fixtures/nowPlaying';
 import { describe, expect, it } from 'vitest';
-import type { NowPlaying } from '@/types';
 import { computeAdminAvailable } from './adminAvailable';
 
-const base: NowPlaying = {
-  ts: '2024-01-01T00:00:00Z',
-  source: 'streaming',
-  state: 'PLAYING',
-};
+const base = nowPlaying({ source: 'streaming' });
 
 describe('computeAdminAvailable', () => {
   it('returns false when no data', () => {

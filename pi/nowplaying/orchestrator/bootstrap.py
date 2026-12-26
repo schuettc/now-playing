@@ -8,12 +8,14 @@ import asyncio
 import logging
 import os
 import signal
+from datetime import datetime, timezone
 from pathlib import Path
 
 from dotenv import load_dotenv
 
 from nowplaying import art_overrides, control, history
 from nowplaying.api import make_app, serve
+from nowplaying.api.feed import feed_view
 from nowplaying.llm import LLMAssist
 from nowplaying.sonos.listener import (
     emit_initial_state,
@@ -65,6 +67,9 @@ async def _build_app(state: "State", llm: LLMAssist):
     """
     app = make_app()
     app["state"] = state
+    app["broadcaster"].view = lambda payload: feed_view(
+        payload, state, datetime.now(timezone.utc),
+    )
     app["llm"] = llm  # Route handlers (control.py /identify) reach LLM here.
     control.register(app)
     history.init_db()
@@ -165,12 +170,13 @@ async def main_async() -> None:
         )
     )
     hygiene_task = asyncio.create_task(orch.hygiene_loop())
+    feed_task = asyncio.create_task(orch.feed_loop())
 
     listener_died = False
     try:
         listener_died = await _wait_for_stop_or_listener_exit(stop, listener_task)
     finally:
-        await asyncio.gather(listener_task, capture_task, hygiene_task, sonos_repoll_task, return_exceptions=True)
+        await asyncio.gather(listener_task, capture_task, hygiene_task, sonos_repoll_task, feed_task, return_exceptions=True)
         await runner.cleanup()
         log.info("shutdown complete")
     if listener_died:

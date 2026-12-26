@@ -55,7 +55,7 @@ def orch_cold_start(tmp_path):
     orch.state.idle_task = None
     orch.state.unmatched_streak = 3
     orch.state.predicted_position = {"track_position": "C11"}
-    orch.state.user_track_pin = None
+    orch.state.pick = orch.state.picked_track = None
     orch.state.fingerprint_anchor = None
     orch.state.dismissed_guesses = {}
     orch.state.pending_guess = None
@@ -86,7 +86,7 @@ def orch_no_rid(tmp_path):
     orch.state.idle_task = None
     orch.state.unmatched_streak = 2
     orch.state.predicted_position = None
-    orch.state.user_track_pin = None
+    orch.state.pick = orch.state.picked_track = None
     orch.state.fingerprint_anchor = None
     orch.state.dismissed_guesses = {}
     orch.state.pending_guess = None
@@ -364,7 +364,7 @@ def test_confirmation_path_unaffected_when_lock_present(
     orch.state.idle_task = None
     orch.state.unmatched_streak = 2
     orch.state.predicted_position = None
-    orch.state.user_track_pin = None
+    orch.state.pick = orch.state.picked_track = None
     orch.state.fingerprint_anchor = None
     orch.state.dismissed_guesses = {}
     orch.state.pending_guess = None
@@ -442,7 +442,7 @@ def test_blind_hit_no_pin_promotion_no_track_guess(
 
 
 # ---------------------------------------------------------------------------
-# 11. Blind payload tracklist uses "position" key (pin-track compatibility)
+# 11. Blind payload tracklist uses "position" key 
 # ---------------------------------------------------------------------------
 
 
@@ -450,8 +450,7 @@ def test_blind_payload_tracklist_uses_position_key(
     orch_cold_start, monkeypatch, tmp_path,
 ):
     """Tracklist entries in a blind-discovery payload must use the key
-    ``"position"`` (not ``"track_position"``) so that ``_find_pin_track``
-    in pin_track.py can locate any track on the release.
+    ``"position"`` (not ``"track_position"``) like every other tracklist.
 
     Regression guard: before the fix, the key was ``"track_position"``,
     which caused every pin-track lookup to fail for blind-discovered anchors
@@ -495,16 +494,9 @@ def test_blind_payload_tracklist_uses_position_key(
             f"Entry has 'track_position' key (should be 'position'): {entry}"
         )
 
-    # Confirm the full set of positions is present and pin-findable
+    # Confirm the full set of positions is present
     positions = {e["position"] for e in tracklist}
     assert positions == {"C10", "C11", "C12"}
-
-    # Directly exercise _find_pin_track to confirm it resolves C11 from the
-    # blind payload — this was the failure mode before the key fix.
-    from nowplaying.control.pin_track import _find_pin_track
-    assert _find_pin_track(tracklist, "C11") is not None, (
-        "_find_pin_track must resolve C11 from blind-discovery tracklist"
-    )
 
 
 # ---------------------------------------------------------------------------
@@ -703,7 +695,7 @@ def test_confirmation_rejects_at_59_hits(monkeypatch, tmp_path):
     orch.state.idle_task = None
     orch.state.unmatched_streak = 2
     orch.state.predicted_position = None
-    orch.state.user_track_pin = None
+    orch.state.pick = orch.state.picked_track = None
     orch.state.fingerprint_anchor = None
     orch.state.dismissed_guesses = {}
     orch.state.pending_guess = None
@@ -755,7 +747,7 @@ def test_confirmation_accepts_at_60_hits(monkeypatch, tmp_path):
     orch.state.idle_task = None
     orch.state.unmatched_streak = 2
     orch.state.predicted_position = None
-    orch.state.user_track_pin = None
+    orch.state.pick = orch.state.picked_track = None
     orch.state.fingerprint_anchor = None
     orch.state.dismissed_guesses = {}
     orch.state.pending_guess = None

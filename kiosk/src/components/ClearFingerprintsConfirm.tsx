@@ -24,7 +24,7 @@ export function clearFingerprintsCopy(data: NowPlaying, count: number, busy: boo
 
 /**
  * Destructive-action confirm sheet for the SomethingWrongPicker's
- * clear-fingerprints row. The "Forget them" CTA is the only ≥44px
+ * forget row. The "Forget them" CTA is the only ≥44px
  * target; Cancel is smaller — per the destructive-action UX pattern,
  * the safe path is the one you tap deliberately, not the one your
  * thumb lands on by accident.
@@ -48,7 +48,7 @@ export function ClearFingerprintsConfirm({
       exit={{ opacity: 0 }}
       transition={{ duration: 0.2 }}
       onClick={onCancel}
-      data-testid="clear-fingerprints-confirm"
+      data-testid="forget-confirm"
       className="fixed inset-0 z-[55] flex items-center justify-center bg-black/80 backdrop-blur-sm"
     >
       <motion.div
@@ -80,7 +80,7 @@ export function ClearFingerprintsConfirm({
           <button
             onClick={onConfirm}
             disabled={busy}
-            data-testid="clear-fingerprints-confirm-button"
+            data-testid="forget-confirm-button"
             className="min-h-[44px] rounded-xl bg-rose-500/25 px-6 py-3 text-sm font-semibold text-white ring-1 ring-rose-400/40 transition hover:bg-rose-500/40 disabled:opacity-60"
           >
             {copy.confirmLabel}

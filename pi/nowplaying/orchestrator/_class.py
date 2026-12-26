@@ -4,7 +4,7 @@ event handlers around the shared State.
 Composed from five mixins:
   SonosHandlersMixin       — Sonos/capture event handlers
   HeartbeatHandlersMixin   — heartbeat recognition cascade
-  PredictionMixin          — unmatched/prediction/pin/idle logic
+  PredictionMixin          — unmatched/prediction/pick/idle logic
   LLMHooksMixin            — LLM-assisted decisions
   PublishEnrichmentMixin   — payload enrichment and broadcast helpers
 """
@@ -33,6 +33,10 @@ from nowplaying import history  # noqa: F401 — re-exported for test compat
 from nowplaying.orchestrator.fingerprint import _build_fingerprint_payload  # noqa: F401
 
 log = logging.getLogger("nowplaying.main")
+
+# How often to look whether a pick's song is over, the screen has gone out of
+# date or a guess has run out.
+FEED_REFRESH_S = 5.0
 
 
 class Orchestrator(
@@ -64,6 +68,21 @@ class Orchestrator(
         self.stop = stop
         self.llm = llm
         self.fingerprint_enabled = fingerprint_enabled
+
+    async def feed_loop(self) -> None:
+        """Keep what the clients are shown true as time passes: end a pick
+        whose song is over, and send what has changed. Its own loop, so a
+        recognizer that has stalled or keeps failing can't hold it back:
+        that is when the screen goes out of date."""
+        while not self.stop.is_set():
+            try:
+                await asyncio.wait_for(self.stop.wait(), timeout=FEED_REFRESH_S)
+            except asyncio.TimeoutError:
+                for step in (self._end_pick_on_time, self.bcast.refresh):
+                    try:
+                        await step()
+                    except Exception as e:  # noqa: BLE001 — one failure must not end the loop
+                        log.warning("feed refresh failed: %r", e)
 
     async def hygiene_loop(self) -> None:
         stop = self.stop

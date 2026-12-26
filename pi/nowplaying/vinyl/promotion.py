@@ -2,7 +2,7 @@
 
 Called fire-and-forget from the orchestrator's coverage-promotion step
 whenever it knows which track is playing and where in it the clip sits:
-from a user pin (ground truth, set via /api/identify or the kiosk
+from a user's pick (ground truth, from the search page or the kiosk
 tracklist), from a strong fingerprint anchor, or, for a discovered
 (MBID-only) release, from a recent Shazam confirmation. Promotion writes
 fingerprints for that track so the next play matches locally.
@@ -138,6 +138,7 @@ async def maybe_promote(
     mbid: str | None = None,
     duration_s: float | None = None,
     db_path: Path | None = None,
+    correction_id: int | None = None,
 ) -> bool:
     """Promote a clip of a known track into its release's fingerprint
     store: ``fingerprint.db`` for ``release_id``, ``discovered.sqlite``
@@ -151,6 +152,10 @@ async def maybe_promote(
     ``duration_s`` is the current track's duration in seconds; used to
     compute the adaptive cohort cap.  ``None`` falls back to the
     conservative floor of 30.
+
+    ``correction_id`` is the pick that says which track this is, saved with
+    the ref so undoing the pick takes it back. Discogs releases only: a pick
+    always names one.
 
     Fire-and-forget from the heartbeat handler — never raises.
     """
@@ -177,15 +182,24 @@ async def maybe_promote(
         # add_ref does the fingerprint + INSERT atomically. Its UNIQUE
         # constraint is the second line of defense against duplicates
         # racing past the gate.
-        await asyncio.to_thread(
+        learned_from = (
+            {} if correction_id is None else {"correction_id": correction_id}
+        )
+        ref_id = await asyncio.to_thread(
             store.engine.add_ref,
             store.key, track_position, track_position_s, wav_bytes,
-            store.db_path,
+            store.db_path, **learned_from,
         )
     except Exception as e:  # noqa: BLE001
         log.warning(
             "promotion: %s pos=%s result=error reason=%r",
             store.label, track_position, e,
+        )
+        return False
+    if ref_id is None:
+        log.info(
+            "promotion: %s pos=%s result=skipped reason=pick-undone",
+            store.label, track_position,
         )
         return False
     log.info(
@@ -408,9 +422,10 @@ async def schedule_backfill_promotions(
     pin_unix_ts: int,
     duration_s: float | None = None,
     db_path: Path = fingerprint.DEFAULT_DB_PATH,
+    correction_id: int | None = None,
 ) -> int:
     """Retroactively promote heartbeat clips captured between the last
-    audible-edge and the pin click moment.
+    start of the picked song and the pick itself.
 
     Closes the "user clicks N seconds after needle drop, refs from those
     first N seconds never captured" gap. Reads clip files from
@@ -468,6 +483,7 @@ async def schedule_backfill_promotions(
                 wav_bytes=wav_bytes,
                 duration_s=duration_s,
                 db_path=db_path,
+                correction_id=correction_id,
             ),
         )
         scheduled += 1

@@ -11,8 +11,14 @@ Schema:
         match_method TEXT,         -- shazam / fingerprint / fingerprint-anchor / predicted / sonos-didl / sonos-polled / user-identified / user-selected / unmatched
         source TEXT,               -- vinyl / streaming / airplay / ...
         started_at INTEGER,        -- unix seconds
-        ended_at INTEGER           -- unix seconds (extended on repeat heartbeats)
+        ended_at INTEGER,          -- unix seconds (extended on repeat heartbeats)
+        correction_id INTEGER      -- the pick it was saved under, else null
     )
+    corrections, play_fixes        -- what the user corrected; see corrections.py
+    plays_fixed                    -- view: plays with the active fixes applied
+
+A saved play is never edited to correct it. Lists and counts read
+``plays_fixed WHERE removed = 0``; only the coalescing here reads ``plays``.
 
 The orchestrator calls `record_play(payload)` for every recognition that has
 a title. One play is ONE row; a call extends the last row's ended_at instead
@@ -23,6 +29,7 @@ and any of:
     as content-identical; such a call never inserts);
   - the track was paused since the row was last written and resumes within
     ALBUM_SESSION_GAP_S.
+A play saved under one pick never joins a row saved under another or none.
 """
 from __future__ import annotations
 
@@ -75,6 +82,59 @@ def _conn() -> sqlite3.Connection:
     return conn
 
 
+_CORRECTIONS_SCHEMA = """
+    CREATE TABLE IF NOT EXISTS corrections (
+        id INTEGER PRIMARY KEY,
+        kind TEXT NOT NULL,
+        at INTEGER NOT NULL,
+        release_id INTEGER,
+        track_position TEXT,
+        before TEXT,
+        undone_at INTEGER
+    );
+    CREATE TABLE IF NOT EXISTS play_fixes (
+        id INTEGER PRIMARY KEY,
+        play_id INTEGER NOT NULL,
+        correction_id INTEGER,
+        removed INTEGER NOT NULL DEFAULT 0,
+        release_id INTEGER,
+        track_position TEXT,
+        artist TEXT,
+        title TEXT,
+        album TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_play_fixes_play_id ON play_fixes(play_id);
+"""
+
+# The newest active fix decides a play. A fix is active while its correction
+# is not undone; one with no correction was made by an undo and stays. A
+# removed play keeps saying what was saved.
+_PLAYS_FIXED_VIEW = """
+    CREATE VIEW IF NOT EXISTS plays_fixed AS
+    SELECT
+        p.id,
+        CASE WHEN f.removed = 0 THEN f.release_id ELSE p.release_id END AS release_id,
+        CASE WHEN f.removed = 0 THEN f.track_position ELSE p.track_position END
+            AS track_position,
+        CASE WHEN f.removed = 0 THEN f.artist ELSE p.artist END AS artist,
+        CASE WHEN f.removed = 0 THEN f.title ELSE p.title END AS title,
+        CASE WHEN f.removed = 0 THEN f.album ELSE p.album END AS album,
+        CASE WHEN f.removed = 0 THEN 'user-identified' ELSE p.match_method END
+            AS match_method,
+        p.source, p.started_at, p.ended_at, p.correction_id,
+        COALESCE(f.removed, 0) AS removed,
+        f.correction_id AS fix_id,
+        CASE WHEN f.id IS NOT NULL THEN p.title END AS was_title
+    FROM plays p
+    LEFT JOIN play_fixes f ON f.id = (
+        SELECT MAX(x.id) FROM play_fixes x
+        LEFT JOIN corrections c ON c.id = x.correction_id
+        WHERE x.play_id = p.id
+          AND (x.correction_id IS NULL OR c.undone_at IS NULL)
+    )
+"""
+
+
 def init_db() -> None:
     """Create the schema if missing. Called once at startup; subsequent
     `_conn()` calls assume the directory and file exist."""
@@ -106,6 +166,11 @@ def init_db() -> None:
         conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_plays_release_id ON plays(release_id) WHERE release_id IS NOT NULL"
         )
+        columns = {r["name"] for r in conn.execute("PRAGMA table_info(plays)")}
+        if "correction_id" not in columns:
+            conn.execute("ALTER TABLE plays ADD COLUMN correction_id INTEGER")
+        conn.executescript(_CORRECTIONS_SCHEMA)
+        conn.execute(_PLAYS_FIXED_VIEW)
         conn.commit()
 
 
@@ -120,13 +185,29 @@ def _compat(a: str | None, b: str | None) -> bool:
     return (a or "") == (b or "")
 
 
+def _pick_id(payload: dict) -> int | None:
+    """The correction this payload's play is saved under, or None."""
+    return (payload.get("pick") or {}).get("id")
+
+
+def _pick_was_undone(conn: sqlite3.Connection, payload: dict) -> bool:
+    """True for a play still on its way when its pick was undone."""
+    return conn.execute(
+        "SELECT 1 FROM corrections WHERE id = ? AND undone_at IS NOT NULL",
+        (_pick_id(payload),),
+    ).fetchone() is not None
+
+
 def _row_matches(row: sqlite3.Row, payload: dict) -> bool:
     """Coalesce-target check. Title is the strong key. release_id, artist,
     album, and track_position are wildcard-compared so None→value enrichment
     doesn't split one play into two rows. Source MUST match — playing the
     same track via vinyl and Sonos within the coalesce window should be
-    two separate plays, not one.
+    two separate plays, not one. So must the pick it was saved under:
+    undoing a pick takes back that pick's rows and no others.
     """
+    if row["correction_id"] != _pick_id(payload):
+        return False
     if (row["source"] or "") != (payload.get("source") or ""):
         return False
     return (
@@ -250,8 +331,8 @@ def _insert_new_row(
         """
         INSERT INTO plays
             (release_id, track_position, artist, title, album,
-             match_method, source, started_at, ended_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+             match_method, source, started_at, ended_at, correction_id)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             payload.get("release_id"),
@@ -263,6 +344,7 @@ def _insert_new_row(
             payload.get("source"),
             now,
             now,
+            _pick_id(payload),
         ),
     )
     conn.commit()
@@ -292,6 +374,8 @@ def _write_play_row(
     """
     global _paused_track
     with _conn() as conn:
+        if _pick_was_undone(conn, payload):
+            return None
         last = conn.execute(
             "SELECT * FROM plays ORDER BY started_at DESC, id DESC LIMIT 1"
         ).fetchone()

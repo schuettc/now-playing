@@ -1,0 +1,23 @@
+{
+  "releases": [
+    {"id": 101, "artist": "The Paper Lanterns", "title": "Harbor Lights", "year": 1974, "label": "Example Records", "catno": "EX-101",
+     "tracks": [["A1", "Night Ferry", 212], ["A2", "Salt and Rope", 184], ["A3", "Low Tide", null], ["A4", "The Lamp Room", 245],
+                ["B1", "Paper Boats", 198], ["B2", "Harbor Lights", 221], ["B3", "Last Train Inland", 176]]},
+    {"id": 102, "artist": "Tin Orchard", "title": "Short Songs", "year": 1981, "label": "Example Records", "catno": "EX-102",
+     "tracks": [["A1", "Kettle", 45], ["A2", "Doorbell", 40], ["A3", "Stairs", 50],
+                ["B1", "Window", 45], ["B2", "Attic", 40]]},
+    {"id": 103, "artist": "The Paper Lanterns", "title": "Collected Singles", "year": 1979, "label": "Example Records", "catno": "EX-103",
+     "tracks": [["A1", "Green Coat", 160], ["A2", "Night Ferry", 205], ["B1", "Winter Market", 190], ["B2", "Signal Hill", 171],
+                ["B3", "Letters From the Winter Market", 150]]}
+  ],
+  "sessions": [
+    {"days_ago": 20, "release_id": 102, "artist": "Tin Orchard", "album": "Short Songs", "source": "vinyl", "match_method": "shazam",
+     "tracks": [["A1", "Kettle"], ["A2", "Doorbell"], ["A3", "Stairs"]]},
+    {"days_ago": 10, "release_id": 101, "artist": "The Paper Lanterns", "album": "Harbor Lights", "source": "vinyl", "match_method": "shazam",
+     "tracks": [["B1", "Paper Boats"], ["B2", "Harbor Lights"], ["B3", "Last Train Inland"]]},
+    {"days_ago": 3, "release_id": 101, "artist": "The Paper Lanterns", "album": "Harbor Lights", "source": "vinyl", "match_method": "shazam",
+     "tracks": [["A1", "Night Ferry"], ["A2", "Salt and Rope"], ["A3", "Low Tide"], ["A4", "The Lamp Room"]]},
+    {"days_ago": 2, "release_id": null, "artist": "Glass Meridian", "album": "Far Stations", "source": "airplay", "match_method": "sonos-didl",
+     "tracks": [[null, "Platform Nine"], [null, "Slow Signal"]]}
+  ]
+}

@@ -39,22 +39,24 @@ describe('postIdentify — onPickSuccess threading', () => {
 
   it('does NOT call onPickSuccess when the POST returns a non-ok status', async () => {
     const { result, showToast, onPickSuccess } = await runWithFetch(
-      vi.fn().mockResolvedValue({ ok: false, status: 503 }),
+      vi.fn().mockResolvedValue(
+        new Response('{"ok":false,"reason":"unknown-track"}', { status: 404 }),
+      ),
     );
 
-    expect(result).toEqual({ ok: false, error: 'HTTP 503' });
+    expect(result).toEqual({ ok: false, reason: 'unknown-track' });
     expect(onPickSuccess).not.toHaveBeenCalled();
-    expect(showToast).toHaveBeenCalledWith('Failed: HTTP 503', true);
+    expect(showToast).toHaveBeenCalledWith("Not set: that track isn't on this record", true);
   });
 
   it('does NOT call onPickSuccess when fetch rejects (network error)', async () => {
     const { result, showToast, onPickSuccess } = await runWithFetch(
-      vi.fn().mockRejectedValue(new Error('Network error')),
+      vi.fn().mockRejectedValue(new TypeError('failed')),
     );
 
-    expect(result).toEqual({ ok: false, error: 'Network error' });
+    expect(result).toEqual({ ok: false, reason: 'network' });
     expect(onPickSuccess).not.toHaveBeenCalled();
-    expect(showToast).toHaveBeenCalledWith('Failed: Network error', true);
+    expect(showToast).toHaveBeenCalledWith("Not set: couldn't reach the kiosk", true);
   });
 
   it('works without onPickSuccess (undefined)', async () => {

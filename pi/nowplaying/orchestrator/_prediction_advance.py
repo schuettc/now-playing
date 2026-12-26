@@ -1,6 +1,6 @@
 """Predicted-advance helpers — resolve and publish the next track.
 
-Contains: follow_match_on_timeline, _republish_current_prediction,
+Contains: follow_match_on_timeline, seek_missing_lengths, apply_new_lengths, _republish_current_prediction,
 _resolve_advanced_track, _try_advance_prediction, _load_locked_tracks,
 _resolve_advance_source_position.
 """
@@ -12,6 +12,7 @@ from datetime import datetime, timezone
 from typing import TYPE_CHECKING
 
 from nowplaying import catalog as catalog_dispatch, history
+from nowplaying.discogs import lengths
 from nowplaying.orchestrator import side_timeline
 from nowplaying.orchestrator.prediction import (
     _advance_predicted_position,
@@ -20,7 +21,7 @@ from nowplaying.orchestrator.prediction import (
 )
 
 if TYPE_CHECKING:
-    from nowplaying.orchestrator.state import State
+    from nowplaying.orchestrator.state import Aside, Before, State
 
 log = logging.getLogger("nowplaying.main")
 
@@ -52,7 +53,7 @@ def _parse_iso(value: str | None) -> datetime | None:
 def follow_match_on_timeline(
     state: "State", *, started_at: str | None, supplied_start: bool,
 ) -> str | None:
-    """Apply a match (Shazam, fingerprint, pin or a user's pick) that has
+    """Apply a match (Shazam, fingerprint or a user's pick) that has
     just been written to ``state.last_vinyl`` to the side timeline.
 
     A match on the timeline's current track leaves it alone, except that a
@@ -99,6 +100,91 @@ def follow_match_on_timeline(
     return None
 
 
+def seek_missing_lengths(state: "State", bcast, *, again: bool = False) -> None:
+    """When another Discogs record has become the one playing, look for its
+    missing track lengths in the background. Asked once each time a record
+    comes on, and ``again`` when it is picked; the lookup itself remembers
+    the records already answered."""
+    lv = state.last_vinyl or {}
+    rid = lv.get("release_id")
+    if lv.get("source") != "vinyl" or rid is None or rid in _seeking:
+        return
+    if rid == state.lengths_sought_for and not again:
+        return
+    state.lengths_sought_for = rid
+
+    async def seek() -> None:
+        if await lengths.fill_missing_lengths(int(rid)):
+            await apply_new_lengths(state, bcast, int(rid))
+
+    _seeking[rid] = task = asyncio.create_task(seek())
+    task.add_done_callback(lambda _: _seeking.pop(rid, None))
+
+
+# Lookups under way, by release.
+_seeking: dict[int, asyncio.Task] = {}
+
+
+def _with_length(track: dict, known: dict[str, int]) -> dict:
+    found = track.get("duration_seconds") or known.get(side_timeline._position(track))
+    return {**track, "duration_seconds": found} if found else track
+
+
+def _payload_with_lengths(payload: dict, known: dict[str, int]) -> dict:
+    out = _with_length(payload, known)
+    if out.get("tracklist"):
+        out = {**out, "tracklist": [_with_length(t, known) for t in out["tracklist"]]}
+    return out
+
+
+def _give_lengths(held: "State | Aside | Before", release_id: int, known: dict[str, int]) -> None:
+    """Fill in the lengths of whatever ``held`` keeps of the release, also
+    for going back to."""
+    def of_release(what: dict | None) -> bool:
+        return what is not None and what.get("release_id") == release_id
+
+    for before in getattr(held, "undo_stack", ()):
+        _give_lengths(before, release_id, known)
+        if of_release(before.shown):
+            before.shown = _payload_with_lengths(before.shown, known)
+    if of_release(held.last_vinyl):
+        held.last_vinyl = _payload_with_lengths(held.last_vinyl, known)
+    if of_release(held.predicted_position):
+        held.predicted_position = _with_length(held.predicted_position, known)
+    tl, pick = held.side_timeline, held.pick
+    if tl is not None and tl.release_id == release_id:
+        tl.tracks = [_with_length(t, known) for t in tl.tracks]
+    if pick is not None and pick.release_id == release_id and pick.duration_s is None:
+        length = known.get(pick.track_position)
+        pick.duration_s = float(length) if length else None
+
+
+async def apply_new_lengths(state: "State", bcast, release_id: int) -> None:
+    """Lengths have been saved for ``release_id``: give them to whatever
+    holds that record now (the screen, the side timeline, the prediction and
+    the pick, also when set aside), and send the screen again."""
+    rel = await asyncio.to_thread(catalog_dispatch.get_release, release_id=release_id)
+    known = {
+        side_timeline._position(t): t["duration_seconds"]
+        for t in (rel or {}).get("tracks") or [] if t.get("duration_seconds")
+    }
+    _give_lengths(state, release_id, known)
+    if state.aside is not None:
+        _give_lengths(state.aside, release_id, known)
+
+    def with_lengths(shown: dict) -> dict | None:
+        if shown.get("source") != "vinyl" or shown.get("release_id") != release_id:
+            return None
+        payload = _payload_with_lengths(shown, known)
+        if payload.get("guess"):
+            payload["ts"] = iso_z(datetime.now(timezone.utc))
+            payload["guess"] = dict(payload["guess"])
+            enrich_guess_contract(payload)
+        return payload
+
+    await bcast.amend(with_lengths)
+
+
 class _AdvanceMixin:
     """Predicted-advance helpers.  Mixed into PredictionMixin."""
 
@@ -113,6 +199,11 @@ class _AdvanceMixin:
         )
         if payload is None:
             return None
+        # The guess is good until the predicted track ends, however often it
+        # is sent again.
+        started = state.predicted_position.get("track_started_at")
+        if started:
+            payload["track_started_at"] = started
         payload["guess"] = {
             "position": state.predicted_position["track_position"],
             "title": payload.get("title") or state.predicted_position.get("title"),
@@ -221,7 +312,15 @@ class _AdvanceMixin:
         skip the advance-by-one heuristic and pick the track whose
         track_position matches exactly. Falls back to today's heuristic
         if the target isn't found in the tracklist.
+
+        Refused while a picked track holds.
         """
+        if state.picked_track is not None:
+            log.info(
+                "predicted: refused (pick holds pos=%s)",
+                state.picked_track.track_position,
+            )
+            return False
         tracks = self._load_locked_tracks(state)
         if tracks is None:
             return False
@@ -253,8 +352,8 @@ class _AdvanceMixin:
         )
         published = self._anchor_and_publish(payload)
         # Stamp the predicted track's own start and length onto the prediction:
-        # the track guess, state-decay and a later pin's elapsed-aware TTL all
-        # measure the track on screen from these. The start is the one the
+        # the track guess and state-decay measure the track on screen from
+        # these. The start is the one the
         # publish settled on (the override, or the audible-edge back-date).
         # See docs/features/advance-on-shazam-quiet-records/.
         advanced["track_started_at"] = published.get("track_started_at")

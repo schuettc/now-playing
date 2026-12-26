@@ -2,6 +2,7 @@ import { AnimatePresence } from 'framer-motion';
 import { SomethingWrongPicker } from '@/components/SomethingWrongPicker';
 import { ArtPicker } from '@/components/ArtPicker';
 import { AlternatesModal } from '@/components/AlternatesModal';
+import { sayPlaying } from '@/lib/correct';
 import { useStore } from '@/store/useStore';
 import type { IdentifyState, NowPlaying } from '@/types';
 
@@ -69,34 +70,10 @@ function ArtPickerSlot({
   );
 }
 
-type SelectReleaseResult = { ok: true } | { ok: false; reason: string };
-
-async function postSelectRelease(
-  release_id: number,
-  track_position?: string,
-  track_title?: string,
-): Promise<SelectReleaseResult> {
-  try {
-    const res = await fetch('/control/select-release', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ release_id, track_position, track_title }),
-    });
-    if (res.ok) return { ok: true };
-    return { ok: false, reason: 'select-release-failed' };
-  } catch {
-    return { ok: false, reason: 'network' };
-  }
-}
-
 function useAlternateSelectHandler(onClose: () => void) {
   const setPinErrorReason = useStore((s) => s.setPinErrorReason);
-  return async (
-    release_id: number,
-    track_position?: string,
-    track_title?: string,
-  ) => {
-    const result = await postSelectRelease(release_id, track_position, track_title);
+  return async (release_id: number) => {
+    const result = await sayPlaying(release_id);
     if (result.ok) onClose();
     else setPinErrorReason(result.reason);
   };
@@ -139,7 +116,7 @@ function AlternatesSlot({
  * SomethingWrongPicker bottom sheet, the ArtPicker, and the
  * AlternatesModal. Open state lives in `usePrepareNowPlayingProps`
  * (via `useAdminModals`); this component owns presentation +
- * the `/control/select-release` call for alternates.
+ * saying which record it is for alternates.
  */
 export function ModalStack({
   data,

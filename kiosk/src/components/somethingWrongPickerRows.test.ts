@@ -112,11 +112,11 @@ describe('buildSomethingWrongRows', () => {
     expect(kinds).toEqual(['wrong-track', 'wrong-album', 'wrong-song', 'change-art']);
   });
 
-  describe('clear-fingerprints', () => {
+  describe('forget', () => {
     it('hides the row when learned_fingerprint_count is missing', () => {
       expect(
         buildSomethingWrongRows(base({ release_id: 1 }), true).map((r) => r.kind),
-      ).not.toContain('clear-fingerprints');
+      ).not.toContain('forget');
     });
 
     it('hides the row when learned_fingerprint_count is 0', () => {
@@ -125,7 +125,7 @@ describe('buildSomethingWrongRows', () => {
           base({ release_id: 1, learned_fingerprint_count: 0 }),
           true,
         ).map((r) => r.kind),
-      ).not.toContain('clear-fingerprints');
+      ).not.toContain('forget');
     });
 
     it('shows the row when learned_fingerprint_count > 0', () => {
@@ -134,7 +134,7 @@ describe('buildSomethingWrongRows', () => {
           base({ release_id: 1, learned_fingerprint_count: 7 }),
           true,
         ).map((r) => r.kind),
-      ).toContain('clear-fingerprints');
+      ).toContain('forget');
     });
 
     it('appears after change-art (destructive last)', () => {
@@ -145,7 +145,7 @@ describe('buildSomethingWrongRows', () => {
       });
       const kinds = buildSomethingWrongRows(data, true).map((r) => r.kind);
       const artIdx = kinds.indexOf('change-art');
-      const clearIdx = kinds.indexOf('clear-fingerprints');
+      const clearIdx = kinds.indexOf('forget');
       expect(artIdx).toBeGreaterThanOrEqual(0);
       expect(clearIdx).toBeGreaterThan(artIdx);
     });

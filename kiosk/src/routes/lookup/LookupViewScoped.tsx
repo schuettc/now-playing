@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
 import type { TracklistItem } from '@/types';
-import { useIdentifyContext } from '@/hooks/identifyContext';
 import { TappableTrackRow } from '@/components/tracklist/TappableTrackRow';
 import { InlineError } from '@/components/feedback/InlineError';
 import { track as telemetryTrack } from '@/lib/telemetry';
@@ -68,24 +67,15 @@ interface ScopedTracklistProps {
   currentPosition: string | null;
   guessPosition: string | null;
   onDone: () => void;
-  /** True when the tapped release is the currently playing album. Controls
-   *  whether TappableTrackRow calls /api/pin-track or /api/identify. */
-  isCurrentAlbum: boolean;
 }
 
-/**
- * Watches for a new pin landing and fires navigation + telemetry.
- * Mount-time gate: only reacts when `pinPosition` changes from the
- * value seen at mount so a stale 50s pin overlay doesn't bounce the
- * user out immediately on arrival.
- */
-function useScopedPinNavigation(onDone: () => void) {
-  const { pinPosition } = useIdentifyContext();
+/** Go back to the playing screen once the server has taken a pick made here. */
+function usePickedHere(onDone: () => void): () => void {
   const pickedRef = usePickedRef();
-  const initialPinPositionRef = useRef<string | null>(pinPosition);
   const mountedAtRef = useRef(Date.now());
-  useEffect(() => {
-    if (pinPosition === null || pinPosition === initialPinPositionRef.current) return;
+  const timer = useRef<number>();
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+  return () => {
     pickedRef.current = true;
     telemetryTrack('identify_lookup_pick', {
       variant: 'scoped',
@@ -93,15 +83,14 @@ function useScopedPinNavigation(onDone: () => void) {
       picked_track: true,
       ms_to_pick: Date.now() - mountedAtRef.current,
     });
-    const t = setTimeout(onDone, 400);
-    return () => clearTimeout(t);
-  }, [pinPosition, onDone, pickedRef]);
+    timer.current = window.setTimeout(onDone, 400);
+  };
 }
 
 function ScopedTracklist({
-  releaseId, tracks, currentPosition, guessPosition, onDone, isCurrentAlbum,
+  releaseId, tracks, currentPosition, guessPosition, onDone,
 }: ScopedTracklistProps) {
-  useScopedPinNavigation(onDone);
+  const onPicked = usePickedHere(onDone);
 
   return (
     <div
@@ -120,7 +109,7 @@ function ScopedTracklist({
               durationSeconds={t.duration_seconds}
               currentPosition={currentPosition}
               guessPosition={guessPosition}
-              isCurrentAlbum={isCurrentAlbum}
+              onPicked={onPicked}
             />
           ))}
         </div>
@@ -183,10 +172,6 @@ export function LookupViewScoped({
   // `tracks === null` = API fetch still in-flight (past album path).
   if (tracks === null) return <Centered>Loading…</Centered>;
 
-  // `isCurrentAlbum` tells TappableTrackRow whether to use /api/pin-track
-  // (fast path for the locked album) or /api/identify (for past albums).
-  const isCurrentAlbum = payloadReleaseId === releaseId;
-
   return (
     <ScopedTracklist
       releaseId={releaseId}
@@ -194,7 +179,6 @@ export function LookupViewScoped({
       currentPosition={currentPosition}
       guessPosition={guessPosition}
       onDone={onDone}
-      isCurrentAlbum={isCurrentAlbum}
     />
   );
 }

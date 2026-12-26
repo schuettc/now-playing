@@ -1,7 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { useLocation } from 'wouter';
 import type { IdentifyState, NowPlaying } from '@/types';
+import { useNow } from '@/hooks/useNow';
+import { forget } from '@/lib/correct';
 import { useStore } from '@/store/useStore';
 import {
   buildSomethingWrongRows,
@@ -81,22 +83,12 @@ function PickerHeader({ data }: { data: NowPlaying }) {
   );
 }
 
-/** Re-renders the ago label every 10s so "12s ago" → "22s ago" etc. */
-function useNowTick(intervalMs = 10_000): number {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const id = setInterval(() => setNow(Date.now()), intervalMs);
-    return () => clearInterval(id);
-  }, [intervalMs]);
-  return now;
-}
-
 interface RowHandlers {
   onClose: () => void;
   navigate: (to: string) => void;
   onChangeArt?: () => void;
   onOpenAlternates?: () => void;
-  onRequestClearFingerprints: () => void;
+  onRequestForget: () => void;
 }
 
 const ROW_ACTIONS: Record<
@@ -127,7 +119,7 @@ const ROW_ACTIONS: Record<
   'change-art': (h) => h.onChangeArt?.(),
   // Stays inside the picker — opens the destructive-confirm sub-modal
   // on top so the user can cancel without losing the picker context.
-  'clear-fingerprints': (h) => h.onRequestClearFingerprints(),
+  forget: (h) => h.onRequestForget(),
 };
 
 function handleRow(row: SomethingWrongRow, h: RowHandlers): void {
@@ -150,25 +142,6 @@ function handleRow(row: SomethingWrongRow, h: RowHandlers): void {
  * Every row navigates to a dedicated screen — no inline lists in
  * this sheet. The picker is a router, not a workspace.
  */
-type ClearResult = { ok: true } | { ok: false; reason: string };
-
-async function postClearFingerprints(
-  release_id: number,
-  track_position: string,
-): Promise<ClearResult> {
-  try {
-    const res = await fetch('/control/clear-fingerprints', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ release_id, track_position }),
-    });
-    if (res.ok) return { ok: true };
-    return { ok: false, reason: 'clear-fingerprints-failed' };
-  } catch {
-    return { ok: false, reason: 'network' };
-  }
-}
-
 export function SomethingWrongPicker({
   data,
   identifyState,
@@ -179,18 +152,18 @@ export function SomethingWrongPicker({
   const [, navigate] = useLocation();
   const lastRecognizedAt = useStore((s) => s.lastRecognizedAt);
   const setPinErrorReason = useStore((s) => s.setPinErrorReason);
-  const now = useNowTick();
+  const now = useNow(true, 10_000);
   const [confirmingClear, setConfirmingClear] = useState(false);
   const [clearing, setClearing] = useState(false);
 
-  const match = buildMatchInfo(data.source, identifyState, lastRecognizedAt, now);
+  const match = buildMatchInfo(data, identifyState, lastRecognizedAt, now);
   const rows = buildSomethingWrongRows(data, onChangeArt !== undefined);
   const handlers: RowHandlers = {
     onClose,
     navigate,
     onChangeArt,
     onOpenAlternates,
-    onRequestClearFingerprints: () => setConfirmingClear(true),
+    onRequestForget: () => setConfirmingClear(true),
   };
 
   const handleClearConfirm = async () => {
@@ -199,7 +172,7 @@ export function SomethingWrongPicker({
       return;
     }
     setClearing(true);
-    const result = await postClearFingerprints(data.release_id, data.track_position);
+    const result = await forget(data.release_id, data.track_position);
     setClearing(false);
     setConfirmingClear(false);
     if (result.ok) {

@@ -72,6 +72,8 @@ dev-dependencies = [
     # machine. See [tool.pytest.ini_options] below.
     "pytest-xdist>=3.6",
     "pytest-timeout>=2.3",
+    # Checks what the server sends against nowplaying/api/feed.schema.json.
+    "jsonschema>=4.23",
 ]
 
 [tool.pytest.ini_options]

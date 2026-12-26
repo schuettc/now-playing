@@ -24,7 +24,7 @@ export function StatusOverlay({
   return (
     <div className="absolute right-10 top-8 z-20 flex flex-col items-end gap-3">
       <StatusPill
-        source={data.source}
+        data={data}
         identifyState={identifyState}
         onTap={adminAvailable ? onOpenPicker : undefined}
       />

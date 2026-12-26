@@ -28,13 +28,10 @@ interface Props {
   guessConfidence?: 'high' | 'medium' | 'low' | null;
   peek?: boolean;
   variant?: 'subtle';
-  /**
-   * True (default) when this row belongs to the currently-locked album.
-   * When true, tapping calls `/api/pin-track` (fast path).
-   * When false, tapping calls `/api/identify` (accepts any catalog release).
-   * Pass `false` for past-album scoped views reached via the recents hero.
-   */
-  isCurrentAlbum?: boolean;
+  /** Colour of the dot while this is the current row; see `currentDot`. */
+  dot?: string;
+  /** The server has taken the pick. */
+  onPicked?: () => void;
 }
 
 type GuessConfidence = 'high' | 'medium' | 'low' | null | undefined;
@@ -109,8 +106,8 @@ function RowOverlay({
 }
 
 function TrailingMarker({
-  persistent, flash,
-}: { persistent: TapRowState; flash: FlashState }) {
+  persistent, flash, dot,
+}: { persistent: TapRowState; flash: FlashState; dot: string }) {
   if (flash === 'just-tapped') {
     return (
       <span
@@ -127,8 +124,8 @@ function TrailingMarker({
         aria-hidden="true"
         className="ml-1 h-2 w-2 rounded-full"
         style={{
-          backgroundColor: 'var(--dot-ok)',
-          boxShadow: '0 0 6px var(--dot-ok)',
+          backgroundColor: dot,
+          boxShadow: `0 0 6px ${dot}`,
         }}
       />
     );
@@ -202,7 +199,8 @@ export function TappableTrackRow({
   guessConfidence,
   peek = false,
   variant = 'subtle',
-  isCurrentAlbum = true,
+  dot = 'var(--dot-ok)',
+  onPicked,
 }: Props) {
   const persistent = rowState({ position, currentPosition, guessPosition });
   const [flash, triggerFlash] = useFlash();
@@ -222,7 +220,8 @@ export function TappableTrackRow({
       release_id: releaseId,
       track_position: position,
       entry: 'tracklist',
-      isCurrentAlbum,
+    }).then((result) => {
+      if (result.ok) onPicked?.();
     });
   };
 
@@ -245,7 +244,7 @@ export function TappableTrackRow({
         durationSeconds={durationSeconds}
         peek={peek}
       />
-      <TrailingMarker persistent={persistent} flash={flash} />
+      <TrailingMarker persistent={persistent} flash={flash} dot={dot} />
     </motion.button>
   );
 }

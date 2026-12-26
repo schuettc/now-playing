@@ -4,7 +4,8 @@ Contains: adopt_sonos_coord, on_sonos_event, _process_sonos_event, _handle_stick
 _maybe_cancel_idle_on_resume, _reconcile_capture_emit,
 _recover_unmatched_from_cache, _reset_for_non_idle_source,
 _maybe_arm_streaming_idle, on_capture_state, _handle_capture_silent,
-_handle_capture_audible, _follow_timeline_on_sound, _retime_current_track.
+_handle_capture_audible, _note_first_sound, _follow_timeline_on_sound,
+_retime_current_track.
 """
 from __future__ import annotations
 
@@ -19,6 +20,7 @@ from nowplaying import history
 from nowplaying.orchestrator import side_timeline
 from nowplaying.orchestrator._prediction_advance import iso_z
 from nowplaying.orchestrator.payload import sonos_to_payload
+from nowplaying.orchestrator.pick import AWAY_LIMIT_S, on_quiet, time_is_up
 from nowplaying.orchestrator.streaming_idle import (
     STREAMING_IDLE_DELAY_S,
     VINYL_IDLE_DELAY_S,
@@ -142,7 +144,9 @@ class SonosHandlersMixin:
     def _apply_source_transition(self, ev: dict, payload: dict) -> None:
         """Update state.sonos_source/state/has_metadata from the incoming
         event, and on any source change end the previous source's session
-        (lock, pin, anchor, prediction) and cancel its in-flight idle.
+        (lock, anchor, prediction) and cancel its in-flight idle. A pick on
+        the turntable is set aside with its screen, and is back if the
+        turntable is within ``AWAY_LIMIT_S`` and its song isn't over.
         """
         state = self.state
         previous_source = state.sonos_source
@@ -151,11 +155,9 @@ class SonosHandlersMixin:
         state.sonos_has_metadata = bool(payload.get("title"))
         if previous_source == state.sonos_source:
             return
-        if state.user_track_pin is not None:
-            log.info(
-                "pin released: reason=source_change %s -> %s",
-                previous_source, state.sonos_source,
-            )
+        now = datetime.now(timezone.utc)
+        if previous_source == "vinyl" and state.pick is not None:
+            state.set_pick_aside(now)
         state.reset_vinyl_session()
         if state.idle_task is not None and not state.idle_task.done():
             log.info(
@@ -164,6 +166,18 @@ class SonosHandlersMixin:
             )
             state.idle_task.cancel()
             state.idle_task = None
+        if state.sonos_source == "vinyl" and state.aside is not None:
+            away_s = (now - state.aside.left_at).total_seconds()
+            state.bring_pick_back(
+                holds=away_s <= AWAY_LIMIT_S and not time_is_up(state.aside.pick, now),
+                now_mono=asyncio.get_running_loop().time(),
+            )
+            if state.pick is not None:
+                # The record may have stopped meanwhile, and capture reports
+                # a silence only once. The first music calls this off.
+                state.idle_task = asyncio.create_task(
+                    self._idle_after_delay(VINYL_IDLE_DELAY_S, "vinyl"),
+                )
 
     def _maybe_cancel_idle_on_resume(self, payload: dict) -> None:
         """Streaming / AirPlay resume → cancel any pending pause-idle.
@@ -205,7 +219,11 @@ class SonosHandlersMixin:
         metadata. Returns the (possibly replaced) payload.
         """
         state = self.state
-        if payload["source"] not in ("vinyl", "airplay") or payload["title"]:
+        if payload["source"] not in ("vinyl", "airplay"):
+            return payload
+        if payload["title"] and not (
+            payload["source"] == "vinyl" and state.pick is not None
+        ):
             return payload
         cached = state.last_vinyl
         if payload["source"] == "vinyl":
@@ -226,8 +244,6 @@ class SonosHandlersMixin:
         state = self.state
         if payload["source"] in ("vinyl", "airplay", "streaming"):
             return
-        if state.user_track_pin is not None:
-            log.info("pin released: reason=source_flip new_source=%s", payload["source"])
         state.reset_vinyl_session()
         if state.idle_task is not None and not state.idle_task.done():
             state.idle_task.cancel()
@@ -278,6 +294,9 @@ class SonosHandlersMixin:
         """
         state = self.state
         self._record_audible_edge_for_llm(state, "silent")
+        state.quiet_reported = True
+        if state.pick is not None:
+            on_quiet(state.pick, self._picked_record_tracks())
         state.quiet_began_at = (
             datetime.now(timezone.utc) - timedelta(seconds=SILENT_EDGE_DELAY_S)
         )
@@ -293,18 +312,34 @@ class SonosHandlersMixin:
         a quiet passage). Otherwise this is "new record / side started":
         clear per-side recognition state, then either advance the predicted
         tracklist (album-locked) or publish a spinner transition (no lock).
+
+        Sound with no reported quiet before it changes nothing for a picked
+        track: a short dip sends it, and so does capture resuming after
+        another source.
         """
         state = self.state
         bcast = self.bcast
+        after_quiet = state.quiet_reported
+        state.quiet_reported = False
+        if state.picked_track is not None and not after_quiet:
+            self._cancel_idle_timer()
+            return
         self._record_audible_edge_for_llm(state, "audible")
         quiet_began_at = state.quiet_began_at
         state.quiet_began_at = None
+        if after_quiet:
+            self._note_first_sound()
         state.pending_shazam_only.clear()
         # A fingerprint anchor describes the audio before this edge. Past a
         # quiet gap it must not hold the display on that track or tag new
         # refs with it; the next strong match on fresh audio sets it again.
         state.fingerprint_anchor = None
         if await self._follow_timeline_on_sound(quiet_began_at):
+            return
+        if state.picked_track is not None:
+            # No timeline says what the quiet was; the pick is on its own
+            # clock, and the next matches may end it.
+            self._cancel_idle_timer()
             return
         state.track_started_at = None
         log.info("audible: cleared per-side recognition state")
@@ -313,17 +348,13 @@ class SonosHandlersMixin:
             # Cancel any in-flight idle timer FIRST so it doesn't
             # fire and wipe the lock out from under the prediction
             # we're about to publish.
-            if state.idle_task is not None and not state.idle_task.done():
-                state.idle_task.cancel()
-                state.idle_task = None
+            self._cancel_idle_timer()
             await self._try_advance_prediction(
                 state, audio_source_label, bcast,
             )
             # End-of-side or catalog miss — keep current display.
             return
-        if state.idle_task is not None and not state.idle_task.done():
-            state.idle_task.cancel()
-            state.idle_task = None
+        self._cancel_idle_timer()
         # Reset the unmatched-streak counter when we transition to the
         # spinner. The streak is what gates the NEEDS_ID escalation; if
         # we leave a high streak in place after publishing the spinner,
@@ -344,6 +375,23 @@ class SonosHandlersMixin:
         )
         await bcast.publish(payload)
 
+    def _cancel_idle_timer(self) -> None:
+        state = self.state
+        if state.idle_task is not None and not state.idle_task.done():
+            state.idle_task.cancel()
+            state.idle_task = None
+
+    def _note_first_sound(self) -> None:
+        """Sound is back after a reported quiet. With no record on screen a
+        side has begun, and its first song with it. With one, the start of
+        the song playing now is no longer known unless a side timeline can
+        still say what the quiet was."""
+        state = self.state
+        if state.last_vinyl is None:
+            state.song_began_at = datetime.now(timezone.utc)
+        elif state.side_timeline is None:
+            state.song_began_at = None
+
     async def _follow_timeline_on_sound(
         self, quiet_began_at: datetime | None,
     ) -> bool:
@@ -360,9 +408,7 @@ class SonosHandlersMixin:
             # The lock or its track list is gone: nothing to follow.
             state.side_timeline = None
             return False
-        if state.idle_task is not None and not state.idle_task.done():
-            state.idle_task.cancel()
-            state.idle_task = None
+        self._cancel_idle_timer()
         was = tl.position
         action = side_timeline.on_sound_returned(
             tl, tracks, quiet_began_at, datetime.now(timezone.utc),
@@ -370,12 +416,23 @@ class SonosHandlersMixin:
         start = iso_z(tl.started_at)
         if action is side_timeline.Action.RETIME:
             log.info("timeline: retime position=%s start=%s", tl.position, start)
+            # The gap that began this song has come after all.
+            state.song_began_at = tl.started_at
+            if state.picked_track is not None:
+                state.picked_track.started_at = tl.started_at
             await self._retime_current_track(start)
         elif action is side_timeline.Action.IGNORE:
             log.info(
                 "timeline: ignored gap position=%s (outside window)", tl.position,
             )
+            if quiet_began_at is not None and not tl.has_next():
+                # The end of the record: this may be another one's first song.
+                state.song_began_at = None
         else:
+            state.song_began_at = tl.started_at
+            if state.picked_track is not None:
+                state.end_pick("gap")
+            state.song_is_over()
             if action is side_timeline.Action.FLIP:
                 log.info(
                     "timeline: flip side=%s position=%s", tl.side, tl.position,

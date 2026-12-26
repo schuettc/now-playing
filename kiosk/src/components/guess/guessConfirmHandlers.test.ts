@@ -1,22 +1,20 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useStore } from '@/store/useStore';
+import { nowPlaying } from '@/fixtures/nowPlaying';
 import type { Guess, NowPlaying } from '@/types';
 import { guessLifetimeMs, scheduleGuessExpiry } from './guessConfirmHandlers';
 
 function guessFor(position: string, title: string): Guess {
-  return { position, title, confidence: 'medium', source: 'heuristic', expires_in_s: 2 };
+  return { position, title, confidence: 'medium', source: 'heuristic', expires_in_s: 2, confirmable: true };
 }
 
 function predicted(release_id: number, guess: Guess): NowPlaying {
-  return {
-    ts: '2026-11-20T16:01:07Z',
-    state: 'PLAYING',
-    source: 'vinyl',
+  return nowPlaying({
     release_id,
     track_position: guess.position,
     title: guess.title,
     guess,
-  };
+  });
 }
 
 const BLANK = guessFor('B6', 'Blank');
@@ -50,11 +48,11 @@ describe('the Best guess card running out', () => {
     scheduleGuessExpiry(guessLifetimeMs(BLANK), () => BLANK, 'card');
 
     vi.advanceTimersByTime(1999);
-    expect(useStore.getState().payload?.guess).toBeDefined();
+    expect(useStore.getState().payload?.guess).not.toBeNull();
     vi.advanceTimersByTime(1);
 
     expect(fetchMock).not.toHaveBeenCalled();
-    expect(useStore.getState().payload?.guess).toBeUndefined();
+    expect(useStore.getState().payload?.guess).toBeNull();
     expect(console.log).toHaveBeenCalledWith(
       '[telemetry]',
       'identify_guess_timeout',
@@ -67,7 +65,7 @@ describe('the Best guess card running out', () => {
     const cancel = scheduleGuessExpiry(guessLifetimeMs(BLANK), () => BLANK, 'card');
     cancel();
     vi.advanceTimersByTime(5000);
-    expect(useStore.getState().payload?.guess).toBeDefined();
+    expect(useStore.getState().payload?.guess).not.toBeNull();
   });
 
   it('does not show the card again for the track that ran out', () => {
@@ -76,7 +74,7 @@ describe('the Best guess card running out', () => {
     useStore.getState().setPayload(predicted(31427573, { ...BLANK, expires_in_s: 200 }));
 
     const payload = useStore.getState().payload;
-    expect(payload?.guess).toBeUndefined();
+    expect(payload?.guess).toBeNull();
     expect(payload?.title).toBe('Blank');
   });
 
@@ -96,14 +94,13 @@ describe('the Best guess card running out', () => {
     showAndExpire(BLANK);
 
     // The next track is confirmed by Shazam: no guess on its payload.
-    useStore.getState().setPayload({
-      ts: '2026-11-20T16:06:49Z',
+    useStore.getState().setPayload(nowPlaying({
       state: 'PLAYING',
       source: 'vinyl',
       release_id: 31427573,
       track_position: 'B7',
       title: 'Segue 2',
-    });
+    }));
     expect(useStore.getState().expiredGuess).toBeNull();
 
     useStore.getState().setPayload(predicted(31427573, BLANK));
@@ -113,11 +110,10 @@ describe('the Best guess card running out', () => {
   it('shows the card again after the screen went idle', () => {
     showAndExpire(BLANK);
 
-    useStore.getState().setPayload({
-      ts: '2026-11-20T16:20:00Z',
+    useStore.getState().setPayload(nowPlaying({
       state: 'STOPPED',
       source: 'vinyl',
-    });
+    }));
     useStore.getState().setPayload(predicted(31427573, BLANK));
 
     expect(useStore.getState().payload?.guess).toEqual(BLANK);

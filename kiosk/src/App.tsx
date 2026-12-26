@@ -59,10 +59,7 @@ export default function App() {
     mock: effectiveMock,
   });
 
-  // useIdentifyState lives here so the pin lifecycle survives
-  // route transitions — without this, navigating /lookup → /
-  // after a tap would reset the optimistic "just confirmed ·
-  // learning" state. See identify-lookup-view/plan.md § Step 0.
+  // Here so that a tap on /lookup is still lit when / shows again.
   const payload = useStore((s) => s.payload);
   const identify = useIdentifyState(payload);
 

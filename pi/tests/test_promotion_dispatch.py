@@ -17,7 +17,6 @@ from unittest import mock
 import pytest
 
 from nowplaying.discovery import fingerprint as discovery_fingerprint
-from nowplaying.orchestrator.pin import ANCHOR_TTL_BUFFER_S
 from nowplaying.orchestrator.streaming_idle import MUSIC_DB
 from nowplaying.vinyl import promotion
 
@@ -61,7 +60,7 @@ def orch(monkeypatch):
     o = Orchestrator.__new__(Orchestrator)
     o.fingerprint_enabled = True
     o.state = mock.MagicMock()
-    o.state.user_track_pin = None
+    o.state.pick = o.state.picked_track = None
     o.state.fingerprint_anchor = None
     o.state.sonos_source = "vinyl"
     return o
@@ -146,8 +145,3 @@ async def test_empty_anchor_skips_promotion(orch, monkeypatch):
     create_task_mock.assert_not_called()
     rid_promote.assert_not_called()
     mbid_add.assert_not_called()
-
-
-# Used to keep ANCHOR_TTL_BUFFER_S import live for future tests; touching it
-# here also confirms the symbol resolves (module-load smoke).
-_ = ANCHOR_TTL_BUFFER_S

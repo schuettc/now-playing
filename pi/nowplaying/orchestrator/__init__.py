@@ -65,16 +65,7 @@ from nowplaying.orchestrator.advance import (  # noqa: E402
     _compute_advance_elapsed_s,
     _interpret_advance_verdict,
 )
-from nowplaying.orchestrator.pin import (  # noqa: E402
-    MIN_PIN_TTL_S,
-    PIN_DIFFERENT_TRACK_RELEASE_STREAK,
-    PIN_SAFETY_MARGIN_S,
-    PIN_TTL_BUFFER_S,
-    _evaluate_user_pin,
-    _fingerprint_anchor_ttl_expired,
-    _pin_ttl_expired,
-    compute_pin_duration,
-)
+from nowplaying.orchestrator.hold import _fingerprint_anchor_ttl_expired  # noqa: E402
 from nowplaying.orchestrator.guess import (  # noqa: E402
     DISMISSED_GUESS_TTL_S,
     _guess_is_dismissed,
@@ -108,10 +99,6 @@ __all__ = [
     "NEEDS_ID_STREAK",
     "PREDICTED_ADVANCE_TOLERANCE_S",
     "Orchestrator",
-    "MIN_PIN_TTL_S",
-    "PIN_DIFFERENT_TRACK_RELEASE_STREAK",
-    "PIN_SAFETY_MARGIN_S",
-    "PIN_TTL_BUFFER_S",
     "PI_DIR",
     "RECOGNITION_LEAD_S",
     "REPO_ROOT",
@@ -129,14 +116,11 @@ __all__ = [
     "_cached_art_url",
     "_compute_advance_elapsed_s",
     "_evaluate_sticky_idle",
-    "_evaluate_user_pin",
     "_fingerprint_anchor_ttl_expired",
     "_guess_is_dismissed",
-    "compute_pin_duration",
     "_init_optional_features",
     "_interpret_advance_verdict",
     "_is_music_level",
-    "_pin_ttl_expired",
     "_read_bytes",
     "_shazam_disagrees_with_lock",
     "_should_arm_streaming_idle",

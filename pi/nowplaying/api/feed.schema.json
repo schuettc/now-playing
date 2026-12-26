@@ -1,0 +1,497 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/schuettc/now-playing/feed.schema.json",
+  "title": "NowPlaying",
+  "description": "What the live connection sends and GET /api/now-playing returns. A field with no value is null or left out, except the required ones, which are always there.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "ts",
+    "state",
+    "source",
+    "certainty",
+    "pick",
+    "last_recognized_at",
+    "out_of_date",
+    "guess"
+  ],
+  "properties": {
+    "ts": {
+      "type": "string",
+      "description": "When the payload was made, ISO 8601."
+    },
+    "state": {
+      "enum": [
+        "PLAYING",
+        "PAUSED_PLAYBACK",
+        "STOPPED",
+        "TRANSITIONING",
+        "NEEDS_ID",
+        "NO_MEDIA_PRESENT",
+        "UNKNOWN"
+      ],
+      "description": "What Sonos's transport says; NEEDS_ID when a record plays and the Pi can't tell what."
+    },
+    "source": {
+      "enum": [
+        "vinyl",
+        "streaming",
+        "radio",
+        "airplay",
+        "tv",
+        "unknown"
+      ]
+    },
+    "certainty": {
+      "enum": [
+        "picked",
+        "heard",
+        "guessed",
+        null
+      ],
+      "description": "How the Pi knows the track: the user said so, it was recognized (or Sonos named it), or it follows from the track list."
+    },
+    "pick": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Pick"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "What the user picked, while it holds."
+    },
+    "last_recognized_at": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "When a match was last accepted for this record, ISO 8601."
+    },
+    "out_of_date": {
+      "type": "boolean",
+      "description": "A record plays, nothing is being recognized, and this song should be over; or, with no listed length, two minutes have passed since the last sign of it."
+    },
+    "guess": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Guess"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "The guess, while it stands: not refused, and not run out."
+    },
+    "title": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "artist": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "album": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "year": {
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "label": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "catno": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "art_url": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "release_id": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "description": "The Discogs release."
+    },
+    "release_mbid": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "The MusicBrainz release, for a record that isn't in the collection."
+    },
+    "albumadamid": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "Apple Music's album id, from Shazam."
+    },
+    "track_position": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "The track's position on the record: A1, B2, or 7."
+    },
+    "side": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "tracklist": {
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "$ref": "#/$defs/Track"
+      },
+      "description": "The record's tracks in playing order."
+    },
+    "track_started_at": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "When this song started, ISO 8601."
+    },
+    "anchor_source": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "sonos when Sonos gave the start."
+    },
+    "duration_seconds": {
+      "type": [
+        "number",
+        "null"
+      ]
+    },
+    "match_method": {
+      "enum": [
+        "shazam",
+        "fingerprint",
+        "predicted",
+        "unmatched",
+        "sonos-didl",
+        "sonos-polled",
+        "user-selected",
+        "user-identified",
+        null
+      ]
+    },
+    "match_confidence": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "predicted": {
+      "type": "boolean",
+      "description": "The track follows from the track list; nothing named it."
+    },
+    "alternate_releases": {
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "$ref": "#/$defs/AlternateRelease"
+      }
+    },
+    "learned_fingerprint_count": {
+      "type": "integer",
+      "description": "How many fingerprints are learned for this track."
+    },
+    "device_name": {
+      "type": "string"
+    },
+    "queue": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/QueueItem"
+      },
+      "description": "The Sonos queue around the song, when streaming."
+    },
+    "queue_position": {
+      "type": "integer",
+      "description": "The song's index in queue."
+    },
+    "previous": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Previous"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "With NEEDS_ID, the track that was known last."
+    }
+  },
+  "$defs": {
+    "Pick": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "track_position"
+      ],
+      "properties": {
+        "id": {
+          "type": "integer",
+          "description": "The correction to undo."
+        },
+        "track_position": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "null when only the record was picked."
+        }
+      }
+    },
+    "Guess": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "position",
+        "title",
+        "confidence",
+        "source",
+        "expires_in_s",
+        "confirmable"
+      ],
+      "properties": {
+        "position": {
+          "type": "string"
+        },
+        "title": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "confidence": {
+          "enum": [
+            "high",
+            "medium",
+            "low"
+          ]
+        },
+        "source": {
+          "enum": [
+            "window",
+            "heuristic",
+            "llm"
+          ]
+        },
+        "expires_in_s": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Seconds of the guessed track left when it was sent."
+        },
+        "confirmable": {
+          "type": "boolean",
+          "description": "Whether to ask the user to confirm it."
+        },
+        "alt": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "position",
+            "title"
+          ],
+          "properties": {
+            "position": {
+              "type": "string"
+            },
+            "title": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        }
+      }
+    },
+    "Track": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "position",
+        "title"
+      ],
+      "properties": {
+        "position": {
+          "type": "string"
+        },
+        "side": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "title": {
+          "type": "string"
+        },
+        "clean_title": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The title without notes about the mix or edition."
+        },
+        "duration_seconds": {
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      }
+    },
+    "AlternateRelease": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "release_id"
+      ],
+      "properties": {
+        "release_id": {
+          "type": "integer"
+        },
+        "album": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "year": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "format": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "track_position": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "track_title": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "score": {
+          "type": "number"
+        }
+      }
+    },
+    "QueueItem": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "title",
+        "artist",
+        "album"
+      ],
+      "properties": {
+        "title": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "artist": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "album": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "Previous": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "release_id",
+        "track_position",
+        "title",
+        "artist",
+        "art_url"
+      ],
+      "properties": {
+        "release_id": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "track_position": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "title": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "artist": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "art_url": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    }
+  }
+}

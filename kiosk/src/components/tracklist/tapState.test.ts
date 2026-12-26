@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { rowState, shouldUseTappable } from './tapState';
+import { currentDot, rowState, shouldUseTappable } from './tapState';
+import { nowPlaying } from '@/fixtures/nowPlaying';
 import type { NowPlaying } from '@/types';
 
 describe('rowState', () => {
@@ -37,14 +38,16 @@ describe('rowState', () => {
   });
 });
 
-describe('shouldUseTappable', () => {
-  const np = (overrides: Partial<NowPlaying> = {}): NowPlaying => ({
-    ts: '2026-05-16T12:00:00Z',
-    state: 'PLAYING',
-    source: 'vinyl',
-    release_id: 100,
-    ...overrides,
+describe('currentDot', () => {
+  it('has the pill\'s colour for a pick and when out of date', () => {
+    expect(currentDot('picked')).toBe('var(--dot-user)');
+    expect(currentDot('out-of-date')).toBe('var(--dot-wait)');
+    expect(currentDot('confirmed-shazam')).toBe('var(--dot-ok)');
   });
+});
+
+describe('shouldUseTappable', () => {
+  const np = (overrides: Partial<NowPlaying> = {}) => nowPlaying({ release_id: 100, ...overrides });
 
   it('returns true for vinyl + release_id', () => {
     expect(shouldUseTappable(np())).toBe(true);

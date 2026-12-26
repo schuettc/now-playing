@@ -18,7 +18,9 @@ what :func:`find_discovered_release_by_artist_album` looks up.
 from __future__ import annotations
 
 import asyncio
+import html
 import logging
+import re
 import time
 import urllib.parse
 from collections import Counter
@@ -182,6 +184,38 @@ async def recording_length_by_isrc(isrc: str, *, timeout_s: float = 15.0) -> int
     except Exception as e:  # noqa: BLE001 — network/parse: not an answer
         raise Unreachable(repr(e)) from e
     return _pick_recording_length(data.get("recordings") or [])
+
+
+async def search_release_mbids(
+    artist: str, album: str, *, min_score: int = 80, timeout_s: float = 15.0,
+) -> list[str]:
+    """MBIDs of the releases MusicBrainz finds for ``(artist, album)``, best
+    first, without those it scores under ``min_score``. ``[]`` is an answer;
+    raises ``Unreachable`` when there was none."""
+    if not artist or not album:
+        return []
+    # Discogs sometimes emits literal HTML entities; a quote or backslash
+    # would end the quoted search term.
+    artist, album = (
+        re.sub(r'["\\]', " ", html.unescape(s)) for s in (artist, album)
+    )
+    query = urllib.parse.quote(f'release:"{album}" AND artist:"{artist}"')
+    url = f"https://musicbrainz.org/ws/2/release/?query={query}&fmt=json&limit=10"
+    headers = {"User-Agent": USER_AGENT, "Accept": "application/json"}
+    timeout = aiohttp.ClientTimeout(total=timeout_s)
+    try:
+        async with art_cache.musicbrainz_slot():
+            async with aiohttp.ClientSession(timeout=timeout) as session:
+                async with session.get(url, headers=headers) as resp:  # skylos: ignore SKY-D216 — url built from hardcoded musicbrainz.org template; only the quoted query is interpolated
+                    if resp.status != 200:
+                        raise Unreachable(f"status={resp.status}")
+                    data = await resp.json()
+    except (aiohttp.ClientError, asyncio.TimeoutError, ValueError) as e:
+        raise Unreachable(repr(e)) from e
+    return [
+        r["id"] for r in data.get("releases") or []
+        if r.get("id") and int(r.get("score") or 0) >= min_score
+    ]
 
 
 async def lookup_by_isrc(

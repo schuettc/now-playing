@@ -132,7 +132,7 @@ The JSON behind the page is at `/api/history/wrapped?year=<year>` if you want th
 - 45-second idle timer → kiosk reverts to clock when playback stops
 - WebSocket push to the kiosk; React + Vite display with smooth crossfades
 - systemd services with restart-on-crash, journald integration, bounded memory
-- Touch UI on the kiosk for "wrong track" / manual identification
+- Touch UI on the kiosk to say what is playing; it holds until the song ends and can be undone
 
 **Optional (env-gated):**
 - Last.fm scrobbling for confirmed plays

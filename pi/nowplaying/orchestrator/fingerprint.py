@@ -35,7 +35,7 @@ def _build_fingerprint_payload(
     payload.pop("duration_seconds", None)
     for tr in (payload.get("tracklist") or []):
         # Tracklist entries built by the blind path use the "position" key;
-        # entries built by the confirmation overlay or pin path use
+        # entries built by the confirmation overlay use
         # "track_position".  Check both so this helper is correct regardless of
         # how last_vinyl was originally constructed (e.g. via blind discovery
         # followed by a confirmation hit on the same album).
@@ -93,8 +93,7 @@ def _build_blind_fingerprint_payload(  # skylos: ignore SKY-Q301 SKY-C304 — Wh
 
     # Resolve track title from the release tracklist using the matched position.
     # Key is "position" (not "track_position") to match the shape that
-    # _find_pin_track and _tracklist_from_release both use, so pin-track
-    # can resolve any track on this release from the inline payload.
+    # every other tracklist has.
     track_title: str | None = None
     track_duration_s: int | None = None
     tracklist: list[dict] = []

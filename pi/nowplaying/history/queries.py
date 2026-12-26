@@ -1,4 +1,6 @@
-"""Read-side aggregations: album stats, top albums, heatmap, recent plays."""
+"""Read-side aggregations: album stats, top albums, heatmap, recent plays.
+Every query reads ``plays_fixed``, so a corrected play counts as what the
+user said it was and a removed one doesn't count."""
 from __future__ import annotations
 
 import sqlite3
@@ -86,8 +88,8 @@ def _fetch_album_rows(release_id: int) -> list[sqlite3.Row] | None:
     return _safe_query(
         """
         SELECT started_at, ended_at, track_position
-        FROM plays
-        WHERE release_id = ?
+        FROM plays_fixed
+        WHERE removed = 0 AND release_id = ?
         ORDER BY started_at ASC
         """,
         (release_id,),
@@ -164,8 +166,8 @@ def _count_in_window_sessions(
 # (release_id=NULL, match_method='shazam', lower(album)==lower(title)).
 _TOP_ALBUMS_SQL = """
     SELECT release_id, album, artist, match_method, title, started_at, ended_at
-    FROM plays
-    WHERE album IS NOT NULL AND album != ''
+    FROM plays_fixed
+    WHERE removed = 0 AND album IS NOT NULL AND album != ''
     ORDER BY release_id, album, artist, started_at ASC
 """
 
@@ -297,7 +299,8 @@ def top_albums(since_ts: int, limit: int) -> list[dict]:
 _HEATMAP_SQL = """
     SELECT release_id, started_at, ended_at,
            date(started_at, 'unixepoch', 'localtime') AS day
-    FROM plays
+    FROM plays_fixed
+    WHERE removed = 0
     ORDER BY release_id, started_at ASC
 """
 
@@ -341,12 +344,14 @@ def recent(limit: int = 50, since: int | None = None) -> list[dict]:
         with _conn() as conn:
             if since is not None:
                 rows = conn.execute(
-                    "SELECT * FROM plays WHERE started_at >= ? ORDER BY started_at DESC LIMIT ?",
+                    "SELECT * FROM plays_fixed WHERE removed = 0 AND started_at >= ?"
+                    " ORDER BY started_at DESC LIMIT ?",
                     (since, limit),
                 ).fetchall()
             else:
                 rows = conn.execute(
-                    "SELECT * FROM plays ORDER BY started_at DESC LIMIT ?",
+                    "SELECT * FROM plays_fixed WHERE removed = 0"
+                    " ORDER BY started_at DESC LIMIT ?",
                     (limit,),
                 ).fetchall()
             return [dict(r) for r in rows]

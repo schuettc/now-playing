@@ -2,11 +2,8 @@
 
 Stamps `state.last_unmatched_after_match_unix_ts` with the unix
 wall-clock timestamp of the FIRST unmatched heartbeat following the
-most recent Shazam-confirmed match. The pin endpoint consumes this to
-backdate `initial_track_position_s` when a pin lands after predicted-
-advance (which fires only after ~30s of unmatched heartbeats).
-
-See docs/features/pin-position-ignores-predicted-advance-latency/.
+most recent Shazam-confirmed match. A pick reads it as when its song
+started, when no gap or first sound said so.
 """
 from __future__ import annotations
 

@@ -38,6 +38,10 @@ import numpy as np
 import sounddevice as sd
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPO_ROOT / "pi"))
+
+from nowplaying.vinyl.levels import CLIP_LENGTH_S  # noqa: E402 — Why: sys.path must be set before this import
+
 PI_DIR = REPO_ROOT / "pi"
 DATA_DIR = PI_DIR / "data"
 CLIPS_DIR = DATA_DIR / "clips"
@@ -100,11 +104,11 @@ def main() -> None:  # skylos: ignore — prototype script (argparse + signal-wi
                         "level-flap at the silence threshold from spamming "
                         "audible events that reset per-side state in the "
                         "orchestrator without ever flushing a heartbeat clip.")
-    p.add_argument("--buffer-s", type=float, default=12.0,
+    p.add_argument("--buffer-s", type=float, default=CLIP_LENGTH_S,
                    help="rolling buffer duration written on each heartbeat. "
                         "Shazam's backend silently rejects clips >=15s "
-                        "(shazamio Issue #150), so 12s leaves a safe pad "
-                        "under the cliff.")
+                        "(shazamio Issue #150), so the default leaves a safe "
+                        "pad under the cliff.")
     p.add_argument("--start-paused", action="store_true",
                    help="start with heartbeat emission paused (orchestrator can SIGCONT to resume)")
     p.add_argument("--resume-music-db", type=float, default=-30.0,

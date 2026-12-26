@@ -4,7 +4,8 @@ React + Vite + Tailwind + Zustand single-page app that renders the
 now-playing display and the manual `/identify` browse-and-pick flow.
 Talks to the Python orchestrator over a WebSocket for live state and
 over HTTP for one-shot endpoints (`/api/now-playing`,
-`/api/collection/search`, `/api/identify`, `/api/album-stats`,
+`/api/collection/search`, `/api/playing`, `/api/undo`, `/api/forget`,
+`/api/album-stats`,
 `/api/album-context`, `/api/art-candidates`, `/api/art-override`).
 
 The kiosk's `dist/` is not committed (it is gitignored), and the target
@@ -12,6 +13,10 @@ Raspberry Pi has no Node toolchain — the orchestrator serves a pre-built
 bundle off disk to Chromium in kiosk mode. Build on a dev machine
 (`pnpm build`) and copy `dist/` to the Pi's `~/now-playing/kiosk/dist/`
 (see "Build the kiosk bundle" in `docs/INSTALL.md`).
+
+The types of the live state are generated: after changing
+`pi/nowplaying/api/feed.schema.json`, run `pnpm feed:types`. A test fails
+when `src/feed.gen.ts` is behind.
 
 ## Folder map
 

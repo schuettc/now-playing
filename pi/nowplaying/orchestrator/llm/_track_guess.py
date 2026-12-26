@@ -339,10 +339,7 @@ class TrackGuessMixin:
         start of its current track plus the time since that track started
         (None when the timeline is on another side than ``side_tracklist``).
 
-        Pin-anchored when a user pin is live — stable across predicted-advance
-        drift (which is what reinforced the racing): ``cum_start(pin pos) +
-        initial_track_position_s + pin age``. Otherwise, while a predicted
-        track is showing: ``cum_start(predicted pos) + time since that track
+        Otherwise, while a predicted track is showing: ``cum_start(predicted pos) + time since that track
         started`` — the audible-edge clock restarts at every quiet gap between
         tracks, so on its own it reads as "first track of the side" right
         after a gap. With neither, assume the needle dropped at the side's
@@ -356,14 +353,6 @@ class TrackGuessMixin:
                 return None
             since = (datetime.now(timezone.utc) - tl.started_at).total_seconds()
             return cs + max(0.0, since)
-        pin = getattr(state, "user_track_pin", None)
-        if isinstance(pin, dict) and pin.get("track_position"):
-            cs = _cum_start_s(side_tracklist, pin["track_position"])
-            init = pin.get("initial_track_position_s")
-            ts = pin.get("monotonic_ts")
-            if cs is not None and init is not None and ts is not None:
-                age = asyncio.get_event_loop().time() - float(ts)
-                return cs + float(init) + age
         predicted = getattr(state, "predicted_position", None)
         if isinstance(predicted, dict) and predicted.get("track_started_at"):
             cs = _cum_start_s(side_tracklist, predicted.get("track_position"))
@@ -418,7 +407,7 @@ class TrackGuessMixin:
         Replaces the LLM position math, which proved unreliable at the one
         mechanical step that matters here — the interval comparison (it placed
         an estimate of 100s inside A2's [190,367] window and raced the kiosk
-        ahead of the music). The estimate is anchored to the pin or the predicted
+        ahead of the music). The estimate is anchored to the predicted
         track when there is one. A monotonic guard then prevents the guess from
         ever moving behind the track on screen. Returns None when there's no estimate or no
         match, so the caller falls through to the predicted_position heuristic.
@@ -531,13 +520,16 @@ class TrackGuessMixin:
         Called from `_try_fingerprint_fallback`'s no-hit branch. Tries the
         LLM hook first (gated on `ANTHROPIC_API_KEY`); falls back to the
         heuristic `predicted_position`. Returns None when there's no lock,
-        no usable tracklist, or both paths produce nothing.
+        no usable tracklist, or both paths produce nothing, and while a
+        picked track holds: the user has said what this is.
 
         Shape per `kiosk/src/types.ts::Guess`:
           {position, title, confidence, source, alt?}
 
         See docs/features/llm-track-guess/.
         """
+        if state.picked_track is not None:
+            return None
         ok, locked_rid, locked_side, tracklist, side_tracklist = (
             self._prepare_track_guess_ctx(state)
         )

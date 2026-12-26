@@ -3,11 +3,7 @@ import type { AlternateRelease } from '@/types';
 
 interface Props {
   alternates: AlternateRelease[];
-  onSelect: (
-    release_id: number,
-    track_position?: string,
-    track_title?: string,
-  ) => void;
+  onSelect: (release_id: number) => void;
 }
 
 /** Builds the meta sub-line (position · year · format) skipping empties. */
@@ -56,7 +52,7 @@ function AlternateRow({
   const meta = alternateMetaLine(alt);
   return (
     <button
-      onClick={() => onSelect(alt.release_id, alt.track_position, alt.track_title)}
+      onClick={() => onSelect(alt.release_id)}
       className="flex min-h-[88px] items-center gap-4 rounded-lg bg-white/5 p-3 text-left text-white ring-1 ring-white/10 transition hover:bg-white/10"
     >
       <AlternateCover releaseId={alt.release_id} />

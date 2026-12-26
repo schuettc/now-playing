@@ -24,6 +24,7 @@ from nowplaying.orchestrator.streaming_idle import (
     RECOGNITION_LEAD_S,
     _evaluate_sticky_idle,
 )
+from nowplaying.orchestrator.pick import names_play
 from nowplaying.orchestrator.prediction import enrich_guess_contract
 
 log = logging.getLogger("nowplaying.main")
@@ -128,7 +129,8 @@ class PublishEnrichmentMixin:
         )
         state.last_published_identity = identity
 
-    def _attach_learned_fingerprint_count(self, payload: dict) -> None:
+    @staticmethod
+    def _attach_learned_fingerprint_count(payload: dict) -> None:
         """Stamp ``learned_fingerprint_count`` for payloads with a
         ``(release_id, track_position)`` identity.
 
@@ -178,7 +180,8 @@ class PublishEnrichmentMixin:
             payload["track_started_at"] = state.track_started_at
             self._attach_pending_guess(payload)
             self._attach_learned_fingerprint_count(payload)
-            self._keep_locked_track_confirmed(payload)
+            self._attach_pick(payload)
+            self._note_guess(payload)
             return payload
         if has_id and identity != state.last_published_identity:
             self._adopt_heuristic_anchor(payload, identity)
@@ -186,37 +189,35 @@ class PublishEnrichmentMixin:
             payload["track_started_at"] = state.track_started_at
         self._attach_pending_guess(payload)
         self._attach_learned_fingerprint_count(payload)
-        self._keep_locked_track_confirmed(payload)
+        self._attach_pick(payload)
+        self._note_guess(payload)
         return payload
 
-    def _keep_locked_track_confirmed(self, payload: dict) -> None:
-        """A track the user locked must render confirmed — never as a guess —
-        for as long as it's the track on screen, even after its hold decays.
+    def _note_guess(self, payload: dict) -> None:
+        """Remember when the guess on screen was first made: publishing it
+        again does not make it new."""
+        guess = payload.get("guess")
+        if not guess:
+            self.state.guess_made = None
+            return
+        key = (payload.get("release_id"), guess["position"])
+        if self.state.guess_made is None or self.state.guess_made[0] != key:
+            self.state.guess_made = (key, datetime.now(timezone.utc))
 
-        When a predicted/guess publish targets the SAME (release, position) as
-        the active user pin, it's the locked track re-asserting itself (the
-        window estimate is still inside it), not a new guess: strip the
-        ``predicted`` flag and restore the confirmed identity. Decay governs
-        yielding to a *different* track, not relabeling the locked one. A
-        same-position predicted-advance is therefore a display no-op.
-        See docs/features/locked-track-stays-confirmed/.
-        """
-        if not payload.get("predicted"):
+    def _attach_pick(self, payload: dict) -> None:
+        """Say which pick names the song of a vinyl payload, so its play is
+        saved under it. A payload built from an earlier one may carry a pick
+        that is over."""
+        pick = self.state.pick
+        if (
+            pick is None or payload.get("source") != "vinyl"
+            or not names_play(pick, payload.get("track_position"))
+        ):
+            payload.pop("pick", None)
             return
-        pin = self.state.user_track_pin
-        if not isinstance(pin, dict):
-            return
-        same = (
-            payload.get("release_id") == pin.get("release_id")
-            and (payload.get("track_position") or "").strip().upper()
-            == (pin.get("track_position") or "").strip().upper()
-        )
-        if not same:
-            return
-        payload["predicted"] = False
-        payload["match_method"] = "user-identified"
-        payload["match_confidence"] = "user"
-        payload.pop("guess", None)
+        payload["pick"] = {
+            "id": pick.correction_id, "track_position": pick.track_position,
+        }
 
     def _enrich_sonos_with_discogs(self, payload: dict) -> dict:
         """If an AirPlay or streaming payload has artist + title but no

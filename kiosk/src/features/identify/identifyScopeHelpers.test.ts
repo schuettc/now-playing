@@ -1,3 +1,4 @@
+import { nowPlaying } from '@/fixtures/nowPlaying';
 import { describe, it, expect } from 'vitest';
 import {
   appendFromIfNeedsId,
@@ -5,13 +6,8 @@ import {
   parseFromNeedsId,
   parseScope,
 } from './identifyScopeHelpers';
-import type { NowPlaying } from '@/types';
 
-const base: NowPlaying = {
-  ts: '2026-01-01T00:00:00Z',
-  state: 'PLAYING',
-  source: 'vinyl',
-};
+const base = nowPlaying({ source: 'vinyl' });
 
 describe('parseScope', () => {
   it('returns "track" for scope=track', () => {

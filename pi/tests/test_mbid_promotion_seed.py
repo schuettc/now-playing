@@ -52,7 +52,7 @@ def orch(monkeypatch):
     o = Orchestrator.__new__(Orchestrator)
     o.fingerprint_enabled = True
     o.state = mock.MagicMock()
-    o.state.user_track_pin = None
+    o.state.pick = o.state.picked_track = None
     o.state.fingerprint_anchor = None
     o.state.last_vinyl = None
     o.state.last_shazam_match_unix_ts = None

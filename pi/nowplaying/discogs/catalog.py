@@ -1,4 +1,5 @@
-"""Local Discogs catalog access — read-only queries against pi/data/discogs.sqlite."""
+"""Local Discogs catalog access: queries against pi/data/discogs.sqlite, and
+the two background writes that fill in missing track lengths."""
 from __future__ import annotations
 
 import difflib
@@ -6,6 +7,7 @@ import functools
 import logging
 import sqlite3
 import re
+import time
 from pathlib import Path
 from typing import Optional
 
@@ -28,6 +30,32 @@ def set_track_duration(release_id: int, position: str, seconds: int) -> int:
         )
         con.commit()
         return cur.rowcount
+
+
+def note_lengths_asked(release_id: int) -> None:
+    """MusicBrainz has answered about this release's missing lengths."""
+    with sqlite3.connect(DB_PATH) as con:
+        con.execute("PRAGMA busy_timeout=5000")
+        con.execute(
+            "CREATE TABLE IF NOT EXISTS length_lookups "
+            "(release_id INTEGER PRIMARY KEY, at INTEGER)"
+        )
+        con.execute(
+            "INSERT OR REPLACE INTO length_lookups VALUES (?, ?)",
+            (release_id, int(time.time())),
+        )
+
+
+def lengths_asked_within(release_id: int, seconds: float) -> bool:
+    try:
+        with open_ro() as con:
+            row = con.execute(
+                "SELECT 1 FROM length_lookups WHERE release_id = ? AND at > ?",
+                (release_id, time.time() - seconds),
+            ).fetchone()
+    except sqlite3.OperationalError:
+        return False  # nothing has been asked yet
+    return row is not None
 
 
 def _normalize(s: str) -> str:
@@ -210,7 +238,7 @@ def get_release(release_id: int) -> Optional[dict]:
                 for t in con.execute(
                     "SELECT position, side, title, duration_seconds, clean_title "
                     "FROM tracks WHERE release_id = ? AND is_suite_parent = 0 "
-                    "ORDER BY position",
+                    "ORDER BY rowid",  # playing order; by position, 10 comes before 2
                     (release_id,),
                 )
             ]

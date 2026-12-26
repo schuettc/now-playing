@@ -8,6 +8,7 @@ import { TracklistPanel } from '@/components/TracklistPanel';
 import { QueuePanel } from '@/components/QueuePanel';
 import { PauseIndicator } from '@/components/PauseIndicator';
 import { GuessConfirmCard } from '@/components/guess';
+import { CorrectionCard } from '@/components/now-playing/CorrectionCard';
 import { withCacheBust } from '@/lib/art';
 
 interface Props {
@@ -50,8 +51,9 @@ export function TrackLayout({
 
   return (
     <div className="relative z-10 grid h-full w-full grid-cols-[400px_minmax(0,840px)_400px] items-center justify-center gap-14">
-      {/* LEFT column: TrackInfo + optional guess card */}
-      <ShoulderColumn>
+      {/* LEFT column: TrackInfo + optional guess card, and what the user
+          can take back at the bottom */}
+      <ShoulderColumn footer={<CorrectionCard data={data} guessShown={guess != null} />}>
         <TrackInfo key={`info-${trackId}`} data={data} identity={trackId} />
         <AnimatePresence>
           {guess && (
@@ -62,8 +64,10 @@ export function TrackLayout({
         </AnimatePresence>
       </ShoulderColumn>
 
-      {/* CENTER — album art + listening-history caption directly below */}
-      <div className="flex flex-col items-center gap-3.5">
+      {/* CENTER — album art. The listening-history caption hangs below it
+          and takes no height, so the art stays level with the side
+          columns with and without one. */}
+      <div className="flex flex-col items-center">
         <div className="relative">
           <AlbumArt
             src={bustedUrl}
@@ -74,8 +78,10 @@ export function TrackLayout({
           <AnimatePresence>
             {isPaused && <PauseIndicator key="pause-overlay" />}
           </AnimatePresence>
+          <div className="absolute inset-x-0 top-full mt-3.5 flex justify-center">
+            <StatsCaption />
+          </div>
         </div>
-        <StatsCaption />
       </div>
 
       {/* RIGHT — queue or tracklist, shoulder-to-knee bounds, no
@@ -98,8 +104,10 @@ export function TrackLayout({
  * Background-agnostic by design: the mask fades the content's
  * alpha rather than painting a color over it, so whatever tinted
  * backdrop is behind shows through naturally.
+ *
+ * `footer` stands on the frame's bottom edge, outside the mask.
  */
-function ShoulderColumn({ children }: { children: ReactNode }) {
+function ShoulderColumn({ children, footer }: { children: ReactNode; footer?: ReactNode }) {
   const mask =
     'linear-gradient(to bottom, black 0%, black calc(100% - 80px), transparent 100%)';
   return (
@@ -115,6 +123,7 @@ function ShoulderColumn({ children }: { children: ReactNode }) {
       >
         {children}
       </div>
+      {footer}
     </div>
   );
 }

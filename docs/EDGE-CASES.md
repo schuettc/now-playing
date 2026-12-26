@@ -36,7 +36,7 @@ If you own three or four of these, Shazam's title hit produces a `(artist="The B
 - **Side-first bonus (+15).** "Come Together" is A1 on Abbey Road but D2 / R2 on compilations (see the Come Together example below). The A1 release gets a small nudge that disambiguates equally-scored candidates.
 - **Vinyl-format bonus (+5).** Vinyl pressings outrank CD-only releases in the catalog.
 - **Compilation penalty (-3).** Comps get a small downvote so original-pressing wins ties.
-- **"Wrong album" pin.** If the cascade picks wrong (e.g., it locked onto *Past Masters* but you actually have *The Beatles 1967-1970* on the turntable), tap **Something wrong? → Wrong track** on the kiosk. Pick the right release from your collection; the pin sticks for the rest of the play.
+- **"Wrong album" pick.** If the cascade picks wrong (e.g., it locked onto *Past Masters* but you actually have *The Beatles 1967-1970* on the turntable), tap **Something wrong? → Wrong track** on the kiosk. Pick the right release from your collection. A picked track holds until its song ends, and matches of that song on the other pressings count as the one you picked.
 
 **Concrete example — *Come Together*.** A catalog with three Beatles releases containing "Come Together" (or its normalized equivalent):
 
@@ -64,7 +64,7 @@ The cascade picked Abbey Road because Come Together sits at A1 on the original L
 
 If the cascade picks the wrong one (e.g., locks onto the 2023 reissue when you're playing the 2013), the kiosk shows the wrong tracklist on the right column even though the current track is correct. The artist + title + album-art are all fine — just the *side layout* is wrong.
 
-**How the kiosk handles it:** the `Something wrong? → Wrong album` flow on the kiosk surfaces the catalog's alternate pressings as taps. Below: the menu (left), the pressing chooser (right), and the kiosk after pinning the correct pressing.
+**How the kiosk handles it:** the `Something wrong? → Wrong album` flow on the kiosk surfaces the catalog's alternate pressings as taps. Below: the menu (left), the pressing chooser (right), and the kiosk after picking the correct pressing.
 
 ![Something wrong sheet — four options: Wrong track, Wrong album, Wrong song entirely, Change album art](screenshots/kiosk-something-wrong-sheet.png)
 
@@ -74,7 +74,7 @@ If the cascade picks the wrong one (e.g., locks onto the 2023 reissue when you'r
 
 ![Wrong track picker — full tracklist of the locked album with the currently-highlighted track and alternate releases below for browsing](screenshots/kiosk-wrong-track-picker.png)
 
-After tapping the correct pressing, the orchestrator's `user_track_pin` honors the choice for the rest of the play. The tracklist panel re-renders with the right side layout and the side timer arithmetic uses the correct per-track durations.
+After tapping the correct pressing, that record holds until it stops, or until a quiet is followed by two matches on another record; **Undo** takes it back. The tracklist panel re-renders with the right side layout and the side timer arithmetic uses the correct per-track durations.
 
 | Wrong (2023, 2 tracks per side) | Right (2013, 5 tracks per side) |
 |---|---|

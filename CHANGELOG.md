@@ -6,6 +6,29 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/). Versioni
 
 ---
 
+## [Unreleased]
+
+### Saying what is playing
+
+- What you pick holds until the song ends, whatever is recognized meanwhile. It ends at the song's length, a gap between songs, the next track heard twice, any other track heard twice after a quiet, or when the record stops or another source has played for two minutes.
+- **Undo** takes a pick back while its song plays: the screen, the plays saved under it, and the fingerprints learned from it.
+- The kiosk says when it may be out of date, with a way to say what is playing.
+- Naming only the record keeps to that record while its tracks are followed.
+- Missing track lengths are looked up on MusicBrainz, and used only from an edition whose other lengths agree.
+- Tracks are listed in playing order: 2 comes before 10.
+
+### API
+
+- `POST /api/playing`, `/api/undo` and `/api/forget` replace the seven earlier correction endpoints. A refusal says why in one word.
+- `/ws` and `GET /api/now-playing` add `certainty`, `pick`, `last_recognized_at` and `out_of_date`, and drop a guess that was refused or has run out. `pi/nowplaying/api/feed.schema.json` describes the payload.
+
+### Fixed
+
+- A fingerprint match no longer replaces a pick, and a pick made while a match was being published is no longer covered by it.
+- The tracklist no longer keeps a tapped row lit after another track was picked.
+
+---
+
 ## [1.3.0] — 2026-06-02
 
 Track-title cleaning, per-track duration enrichment, and a substantial overhaul of how the kiosk advances and guesses on records Shazam can't fully identify. Backend + kiosk live-verified on the Pi.

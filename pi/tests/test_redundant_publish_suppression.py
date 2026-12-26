@@ -419,7 +419,7 @@ def test_stopped_to_stopped_suppressed() -> None:
 # ---------------------------------------------------------------------------
 # Dict-aliasing regression test
 # ---------------------------------------------------------------------------
-# When the orchestrator publishes state.last_vinyl and pin_track later mutates
+# When the orchestrator publishes state.last_vinyl and something later mutates
 # state.last_vinyl in place before re-publishing, the broadcaster used to store
 # the same dict reference as bcast._last. The second publish then compared the
 # mutated dict against itself and incorrectly flagged it content-identical,
@@ -450,7 +450,7 @@ async def test_mutated_same_dict_not_suppressed(bcast: Broadcaster) -> None:
         "ts": "t1",
     }
     await bcast.publish(payload)
-    # Caller mutates the SAME dict in place (this is what pin_track does
+    # Caller mutates the SAME dict in place (this is what a caller may do
     # when it calls _apply_pin_to_locked on state.last_vinyl).
     payload["title"] = "Solaris"
     payload["track_position"] = "B9"

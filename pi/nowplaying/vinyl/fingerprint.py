@@ -66,6 +66,11 @@ CONNECTIVITY_MASK = 2  # diamond → square neighborhood (3x faster, same accura
 
 _DB_LOCK = threading.Lock()
 
+# Corrections undone since this process started. A clip can still be on its
+# way to add_ref when its pick is undone; ids are never reused, so one listed
+# here lets nothing more in. Read and written under _DB_LOCK.
+_undone_corrections: set[int] = set()
+
 
 class Hit(NamedTuple):
     ref_id: int
@@ -92,8 +97,16 @@ def _connect(db_path: Path) -> sqlite3.Connection:
     return conn
 
 
+def _ref_columns(conn: sqlite3.Connection) -> set[str]:
+    """The columns of fp_refs; none when fingerprints have never been on."""
+    return {r[1] for r in conn.execute("PRAGMA table_info(fp_refs)")}
+
+
 def init_db(db_path: Path = DEFAULT_DB_PATH) -> None:
-    """Create the fingerprint schema if missing. Idempotent."""
+    """Create the fingerprint schema if missing. Idempotent.
+
+    ``correction_id`` is the pick a ref was learned from; null for every
+    other ref."""
     db_path.parent.mkdir(parents=True, exist_ok=True)
     with _DB_LOCK, contextlib.closing(_connect(db_path)) as conn:
         conn.executescript("""
@@ -119,6 +132,8 @@ def init_db(db_path: Path = DEFAULT_DB_PATH) -> None:
             CREATE INDEX IF NOT EXISTS idx_fp_hashes_ref
               ON fp_hashes(ref_id);
         """)
+        if "correction_id" not in _ref_columns(conn):
+            conn.execute("ALTER TABLE fp_refs ADD COLUMN correction_id INTEGER")
 
 
 # ── Algorithm ───────────────────────────────────────────────────────────
@@ -246,6 +261,7 @@ def _insert_ref_with_hashes(
     track_position_s: float,
     now: str,
     fingerprint_data: list[tuple[str, int]],
+    correction_id: int | None = None,
 ) -> int:
     """Insert the fp_refs row and its fp_hashes inside an open transaction.
 
@@ -255,10 +271,11 @@ def _insert_ref_with_hashes(
     cur.execute(
         """
         INSERT OR IGNORE INTO fp_refs
-          (release_id, track_position, track_position_s, created_at)
-        VALUES (?, ?, ?, ?)
+          (release_id, track_position, track_position_s, created_at,
+           correction_id)
+        VALUES (?, ?, ?, ?, ?)
         """,
-        (release_id, track_position, track_position_s, now),
+        (release_id, track_position, track_position_s, now, correction_id),
     )
     if cur.rowcount == 0:
         # Existing row — look up its id; don't re-insert hashes.
@@ -286,8 +303,11 @@ def add_ref(
     track_position_s: float,
     wav_bytes: bytes,
     db_path: Path = DEFAULT_DB_PATH,
-) -> int:
+    correction_id: int | None = None,
+) -> int | None:
     """Fingerprint a clip and store it as a ref for the given release.
+    ``correction_id`` is the pick it was learned from; when that pick has
+    been undone, nothing is stored and the answer is None.
 
     Returns the new ref_id, or the existing ref_id if a row with the same
     (release_id, track_position, track_position_s) already exists (the
@@ -296,6 +316,8 @@ def add_ref(
     fingerprint_data = _fingerprint(wav_bytes)
     now = datetime.now(timezone.utc).isoformat(timespec="seconds")
     with _DB_LOCK, contextlib.closing(_connect(db_path)) as conn:
+        if correction_id in _undone_corrections:
+            return None
         cur = conn.cursor()
         # Wrap the two-table write in an explicit transaction so a
         # mid-call crash can't leave an orphaned fp_refs row with no
@@ -304,7 +326,7 @@ def add_ref(
         try:
             ref_id = _insert_ref_with_hashes(
                 cur, release_id, track_position, track_position_s,
-                now, fingerprint_data,
+                now, fingerprint_data, correction_id,
             )
         except Exception:
             cur.execute("ROLLBACK")
@@ -481,6 +503,23 @@ def delete_refs(ref_ids: list[int], db_path: Path = DEFAULT_DB_PATH) -> int:
             conn.close()
 
 
+def forget_correction(
+    correction_id: int, db_path: Path = DEFAULT_DB_PATH,
+) -> int:
+    """Delete the refs learned from one pick and let no more in for it.
+    Returns the number of fp_refs rows deleted."""
+    with _DB_LOCK:
+        _undone_corrections.add(correction_id)
+        if not db_path.exists():
+            return 0
+        with contextlib.closing(_connect(db_path)) as conn:
+            if "correction_id" not in _ref_columns(conn):
+                return 0  # fingerprints have not been on since the column came
+            return conn.execute(
+                "DELETE FROM fp_refs WHERE correction_id = ?", (correction_id,),
+            ).rowcount
+
+
 def count_refs_for_track(
     release_id: int,
     track_position: str,
@@ -514,6 +553,8 @@ def delete_refs_for_track(
     if not db_path.exists():
         return 0
     with _DB_LOCK, contextlib.closing(_connect(db_path)) as conn:
+        if not _ref_columns(conn):
+            return 0
         cur = conn.execute(
             "DELETE FROM fp_refs WHERE release_id = ? AND track_position = ?",
             (release_id, track_position),

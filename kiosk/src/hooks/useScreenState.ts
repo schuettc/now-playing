@@ -79,7 +79,7 @@ export function deriveScreenState(data: NowPlaying | null): ScreenState {
     return { kind: 'vinyl-identifying', data };
   }
   const isPaused =
-    (data.state === 'PAUSED_PLAYBACK' || data.state === 'PAUSED') &&
+    data.state === 'PAUSED_PLAYBACK' &&
     data.source !== 'vinyl';
   return { kind: 'track', data, isPaused };
 }

@@ -56,6 +56,7 @@ def _following(position: str, started_s_ago: float) -> State:
     started = _ago(started_s_ago)
     s = State()
     s.sonos_source = "vinyl"
+    s.sonos_state = "PLAYING"
     s.last_vinyl = {
         "source": "vinyl", "release_id": RID, "artist": "Failure",
         "album": "Fantastic Planet", "title": first["title"],
@@ -409,30 +410,6 @@ async def test_retime_after_a_long_quiet_does_not_write_a_second_history_row(
 
 
 @pytest.mark.asyncio
-async def test_next_track_pick_is_not_undone_by_the_old_prediction():
-    from nowplaying.control.next import next_track
-
-    state = _following("C10", started_s_ago=60)
-    orch = _orch(state)
-    req = mock.MagicMock()
-    req.app = {"state": state, "broadcaster": orch.bcast}
-    req.json = mock.AsyncMock(
-        return_value={"release_id": RID, "current_track_position": "C10"},
-    )
-
-    with _catalog(), _history(), mock.patch(
-        "nowplaying.control.next._maybe_schedule_art_fetch",
-    ):
-        await next_track(req)
-        assert state.side_timeline.position == "C11"
-        for _ in range(2):
-            await orch._handle_unmatched_heartbeat("vinyl", -20.0)
-
-    assert state.predicted_position is None
-    assert [p["track_position"] for p in _published(orch)] == ["C11"]
-
-
-@pytest.mark.asyncio
 async def test_a_match_on_the_current_track_leaves_the_timeline_alone(tmp_path: Path):
     state = _following("B9", started_s_ago=100)
     started = state.side_timeline.started_at
@@ -508,7 +485,7 @@ def test_source_change_clears_the_timeline():
 
 
 def test_a_pick_of_another_track_restarts_the_timeline_there():
-    """Identify, pin, next-track and select-release all end here."""
+    """Every pick ends here."""
     from nowplaying.control._shared import _follow_pick_on_timeline
 
     state = State()

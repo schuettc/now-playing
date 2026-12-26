@@ -13,16 +13,15 @@ async def health_handler(_request: web.Request) -> web.Response:
 
 
 async def now_playing_snapshot_handler(request: web.Request) -> web.Response:
-    """Return the Broadcaster's most recent now-playing payload, if any.
+    """Return once what the live connection sends.
 
     Used by static pages (e.g. /identify) that need a one-shot snapshot of
     what's currently playing without opening a WebSocket. Always 200; if
     nothing has been broadcast yet, `payload` is null.
     """
     bcast: Broadcaster = request.app["broadcaster"]
-    last = bcast._last
     return web.json_response(
-        {"ok": True, "payload": last},
+        {"ok": True, "payload": bcast.current()},
         headers={"Cache-Control": "no-store"},
     )
 
