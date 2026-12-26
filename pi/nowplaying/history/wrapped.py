@@ -12,8 +12,8 @@ TOP_N = 5
 
 _YEAR_ROWS_SQL = """
     SELECT release_id, album, artist, title, match_method, started_at, ended_at
-    FROM plays
-    WHERE source = 'vinyl' AND started_at >= ? AND started_at < ?
+    FROM plays_fixed
+    WHERE removed = 0 AND source = 'vinyl' AND started_at >= ? AND started_at < ?
     ORDER BY started_at ASC, id ASC
 """
 
