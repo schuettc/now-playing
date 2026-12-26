@@ -121,12 +121,31 @@ def _log_started(ev: dict) -> None:
     )
 
 
+# A clip older than this says what played before, not what plays now. Clips
+# are handled one at a time, so a slow recognition leaves later ones waiting.
+CLIP_MAX_AGE_S = 30.0
+
+
+def _clip_age_s(clip_path: Path) -> float:
+    """Seconds since the clip was taken, from the unix time that starts its
+    name. 0 when the name has none."""
+    try:
+        return _time_module.time() - int(clip_path.name.split("_", 1)[0])
+    except ValueError:
+        return 0.0
+
+
 async def _handle_heartbeat(ev: dict, on_clip: ClipHandler) -> None:
-    """Dispatch a heartbeat event to on_clip. No-op if `clip` is missing."""
+    """Dispatch a heartbeat event to on_clip. No-op if `clip` is missing or
+    the clip has waited longer than ``CLIP_MAX_AGE_S``."""
     rel = ev.get("clip")
     if not rel:
         return
     clip_path = REPO_ROOT / rel
+    age_s = _clip_age_s(clip_path)
+    if age_s > CLIP_MAX_AGE_S:
+        log.info("capture heartbeat skipped: clip=%s is %.0fs old", rel, age_s)
+        return
     level_db = float(ev.get("level_db") or -120.0)
     # Instant clips (audible+3s flush) ship with `instant: True` in the
     # JSON event and a `_instant.wav` filename suffix. We log the
