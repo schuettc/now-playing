@@ -38,6 +38,10 @@ SENT_AGAIN_FIELDS: tuple[str, ...] = (
     "out_of_date", "guess",
 )
 
+# How long a client may take to accept a message. One that takes longer has
+# stopped reading, as a computer does that went to sleep.
+SEND_LIMIT_S = 2.0
+
 # match_method values that indicate real track recognition has occurred.
 # A payload carrying one of these methods (with actual metadata) should never
 # be suppressed — it represents a genuine audio event.
@@ -148,6 +152,7 @@ class Broadcaster:
         # Held for the whole of a send, so that no client ends on an older
         # one: publishes and refreshes come from different tasks.
         self._sending = asyncio.Lock()
+        self._closing: set[asyncio.Task] = set()
 
     @property
     def last(self) -> dict[str, Any] | None:
@@ -164,7 +169,7 @@ class Broadcaster:
                 self._clients.add(ws)
             shown = self.current()
             if shown is not None:
-                await ws.send_json({"type": "now_playing", "payload": shown})
+                await self._send_to([ws], shown)
 
     async def remove(self, ws: web.WebSocketResponse) -> None:
         async with self._lock:
@@ -226,22 +231,46 @@ class Broadcaster:
         self._sent = view
         async with self._lock:
             clients = list(self._clients)
+        await self._send_to(clients, view)
+
+    async def _send_to(
+        self, clients: list[web.WebSocketResponse], view: dict[str, Any],
+    ) -> None:
+        """Send to all of them at the same time, and let go of those that
+        fail or don't take it within ``SEND_LIMIT_S``."""
         msg = {"type": "now_playing", "payload": view}
-        dead: list[web.WebSocketResponse] = []
-        for ws in clients:
+
+        async def took_it(ws: web.WebSocketResponse) -> bool:
             if ws.closed:
-                dead.append(ws)
-                continue
+                return False
             try:
-                await ws.send_json(msg)
-            except Exception as e:
+                await asyncio.wait_for(ws.send_json(msg), SEND_LIMIT_S)
+            except Exception as e:  # noqa: BLE001 — one client must not stop the others
                 log.warning("publish send failed: %r", e)
-                dead.append(ws)
-        if dead:
-            log.info("dropping %d dead client(s)", len(dead))
-            async with self._lock:
-                for ws in dead:
-                    self._clients.discard(ws)
+                return False
+            return True
+
+        took = await asyncio.gather(*(took_it(ws) for ws in clients))
+        dead = [ws for ws, ok in zip(clients, took) if not ok]
+        if not dead:
+            return
+        log.info("dropping %d dead client(s)", len(dead))
+        async with self._lock:
+            self._clients.difference_update(dead)
+        for ws in dead:
+            task = asyncio.create_task(self._close(ws))
+            self._closing.add(task)
+            task.add_done_callback(self._closing.discard)
+
+    @staticmethod
+    async def _close(ws: web.WebSocketResponse) -> None:
+        """Close the connection, so that the client connects again and gets
+        what is on screen then. Nothing waits for it: one that has stopped
+        reading doesn't answer."""
+        try:
+            await asyncio.wait_for(ws.close(), SEND_LIMIT_S)
+        except Exception as e:  # noqa: BLE001 — it is let go already
+            log.debug("closing a dropped client: %r", e)
 
 
 async def ws_handler(request: web.Request) -> web.WebSocketResponse:

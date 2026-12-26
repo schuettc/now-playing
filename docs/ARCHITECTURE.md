@@ -380,7 +380,7 @@ cross-worker coordination; resets on restart.
 | Mechanism | Location | One-liner |
 |---|---|---|
 | `_anchor_and_publish` | `orchestrator/_publish_enrichment.py` | Sonos-supplied `track_started_at` adopted verbatim on track change; others back-dated via `RECOGNITION_LEAD_S[match_method]`. |
-| Broadcaster | `api/broadcaster.py` — `Broadcaster` | New WebSocket clients immediately get what is on screen. A payload with the same `PUBLISH_CONTENT_FIELDS` is the same play; it is sent again only when one of `SENT_AGAIN_FIELDS` has changed. |
+| Broadcaster | `api/broadcaster.py` — `Broadcaster` | New WebSocket clients immediately get what is on screen. A payload with the same `PUBLISH_CONTENT_FIELDS` is the same play; it is sent again only when one of `SENT_AGAIN_FIELDS` has changed. Clients are sent to at the same time; one that doesn't take a message within `SEND_LIMIT_S` (2s) is closed, and gets what is on screen when it connects again. |
 | `/art/<release_id>` | `api/art.py` — `art_handler` | Async art proxy. MusicBrainz CAA lookup if not cached. |
 | `/api/album-context` | `api/snapshot.py` — `album_context_handler` | Hint-gated MusicBrainz lookup for canonical artist + album resolution. |
 
