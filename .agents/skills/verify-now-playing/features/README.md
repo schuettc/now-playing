@@ -3,8 +3,8 @@
 | Area | File | Proved on |
 |---|---|---|
 | The Pi's screen (`/`): what is playing, picking a track, "Something wrong?" | [pi-screen.md](pi-screen.md) | `5e6e957` |
-| Finding a record (`/identify`): search and pick | [find-a-record.md](find-a-record.md) | `5e6e957` |
-| The dashboard (`/dashboard`): past plays, fixing them, and the counts | [dashboard.md](dashboard.md) | `5e6e957` |
+| Finding a record (`/identify`): search and pick | [find-a-record.md](find-a-record.md) | `899dbe1` |
+| The dashboard (`/dashboard`): past plays, fixing them, and the counts | [dashboard.md](dashboard.md) | `899dbe1` |
 
 Not mapped: `/wrapped`, the art picker, AirPlay's screen, the idle clock.
 
