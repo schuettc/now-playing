@@ -150,7 +150,7 @@ by run-out starts at the previous track's listed end.
    - `streak > NEEDS_ID_STREAK` and no prediction → "still in NEEDS_ID, no republish."
    - Original NEEDS_ID publish (no lock or end-of-side): kiosk shows "couldn't identify."
    - Below-music-level + `last_vinyl` set: escalate to idle after `MAX_UNMATCHED_STREAK`.
-5. **Ask the pick** — `_pick_keeps_screen` in `orchestrator/_prediction_shazam_gate.py`. The four places that publish a match (Shazam, fingerprint confirmation, fingerprint position change, blind fingerprint) ask it first. While the pick holds, the picked track is published again and nothing else moves. When the match ends the pick, or there is none, the match is published.
+5. **Ask the pick** — `_pick_keeps_screen` in `orchestrator/_prediction_shazam_gate.py`. The four places that publish a match (Shazam, fingerprint confirmation, fingerprint position change, blind fingerprint) ask it first. While the pick holds, the picked track is published again and nothing else moves. When the match ends the pick, or there is none, the match is published. A fingerprint scan during which a correction or an undo came in (`State.times_corrected`) is dropped before it asks: it answers for a state that is gone. A Shazam match is not, because it says what the clip sounds like.
 6. **Confirmed match**. Resets `unmatched_streak` and `predicted_position`. If `release_id is None` (Shazam hit, no Discogs match), gates on cross-heartbeat agreement.
 
 ### `on_capture_state` handlers — `orchestrator/_sonos_handlers.py` — `_handle_capture_silent`, `_handle_capture_audible`
@@ -339,6 +339,8 @@ What the user says from a screen. A refusal is `{"ok": false, "reason": "<word>"
 | 404 | `unknown-record`, `unknown-track`, `unknown-correction` |
 | 409 | `not-a-record` (the turntable isn't what is playing), `already-undone`, `nothing-to-undo` |
 | 503 | `not-ready` |
+
+Corrections and undos are handled one at a time (`State.correcting`). What was there before a correction is taken once, for its row in `corrections` and for `undo_stack`.
 
 Undo marks the correction undone, puts back the earlier pick or none, deletes the fingerprints learned from it, restores the plays saved under it, and shows what was there before if that song still plays. Nothing on its way to being saved under an undone pick gets in afterwards.
 

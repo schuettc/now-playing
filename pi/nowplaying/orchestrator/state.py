@@ -21,7 +21,7 @@ log = logging.getLogger("nowplaying.main")
 class Before:
     """What was playing, as far as the Pi knew, when a correction was made:
     what undoing it goes back to."""
-    correction_id: int
+    correction_id: int | None  # None until the correction is saved
     shown: dict | None  # the payload on screen
     pick: "Pick | None"
     last_vinyl: dict | None
@@ -161,16 +161,22 @@ class State(_Corrected):  # skylos: ignore SKY-Q501 — State is intentionally t
         """The track on screen, to tell whether it is still the same."""
         return _track_of(self)
 
-    def remember_screen(self, correction_id: int, shown: dict | None) -> None:
-        """A correction is about to change the screen: keep the way back."""
-        self.undo_stack.append(Before(
-            correction_id=correction_id, shown=shown, pick=self.pick,
+    def what_was_there(self, shown: dict | None) -> Before:
+        """What a correction made now goes back to when it is undone.
+        ``shown`` is the payload on screen."""
+        return Before(
+            correction_id=None, shown=shown, pick=self.pick,
             last_vinyl=copy.deepcopy(self.last_vinyl),
             predicted_position=copy.copy(self.predicted_position),
             side_timeline=copy.copy(self.side_timeline),
             song_began_at=self.song_began_at,
             track_started_at=self.track_started_at,
-        ))
+        )
+
+    def remember(self, correction_id: int, before: Before) -> None:
+        """A correction is about to change the screen: keep the way back."""
+        self.times_corrected += 1
+        self.undo_stack.append(replace(before, correction_id=correction_id))
 
     def song_is_over(self) -> None:
         """Another song plays now. Its corrections can still be undone, but
@@ -334,6 +340,12 @@ class State(_Corrected):  # skylos: ignore SKY-Q501 — State is intentionally t
         self.last_unmatched_after_match_unix_ts: int | None = None
 
     def _init_pick(self) -> None:
+        # Held for the whole of a correction or an undo, so that each starts
+        # from what the one before it left.
+        self.correcting = asyncio.Lock()
+        # Goes up with every correction and undo. A scan that started at
+        # another number answers for a state that is gone.
+        self.times_corrected = 0
         # What the user said is playing, until it ends (see
         # orchestrator/pick.py for how). Set by the control endpoints.
         self.pick: "Pick | None" = None

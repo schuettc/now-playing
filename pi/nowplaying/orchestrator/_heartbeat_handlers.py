@@ -411,13 +411,23 @@ class HeartbeatHandlersMixin:
             return [], wav_bytes
         return hits, wav_bytes
 
+    def _was_corrected_since(self, times: int) -> bool:
+        """True when the user corrected or undid something while a scan ran.
+        What it found answers for the state before, so the caller drops it,
+        as a hit or as a miss."""
+        if self.state.times_corrected == times:
+            return False
+        log.info("fingerprint: dropped, a correction or an undo came meanwhile")
+        return True
+
     async def _try_fingerprint_fallback(
         self, clip_path, audio_source_label: str, level_db: float = 0.0,
     ) -> bool:
         """F3/F4 fingerprint-cascade fallback. Called from the Shazam-miss
         branch before _handle_unmatched_heartbeat.
 
-        Returns True iff a fingerprint hit was found and published —
+        Returns True iff a fingerprint hit was found and published, or the
+        scan was dropped because the user corrected something meanwhile —
         in that case the caller should skip the unmatched path.
 
         Two mutually exclusive paths:
@@ -621,9 +631,12 @@ class HeartbeatHandlersMixin:
         silence-floor gate (no garbage refs from between-track gaps).
         """
         state = self.state
+        corrected = state.times_corrected
         hits, wav_bytes = await self._lookup_fingerprint_hit(
             clip_path, locked_rid, locked_mbid=locked_mbid,
         )
+        if self._was_corrected_since(corrected):
+            return True
         # Record the top fingerprint hit (even sub-threshold) for LLM context.
         # The LLM uses recent_fp_hits to judge ambiguous track-change decisions.
         self._record_fp_hit_for_llm(state, hits)
@@ -789,7 +802,10 @@ class HeartbeatHandlersMixin:
         """
         log.info("fingerprint: blind scan — no lock, scanning all refs")
         state = self.state
+        corrected = state.times_corrected
         hits, _wav_bytes = await self._lookup_fingerprint_hit(clip_path, None)
+        if self._was_corrected_since(corrected):
+            return True
 
         if not hits:
             return False

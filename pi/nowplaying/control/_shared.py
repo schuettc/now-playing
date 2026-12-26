@@ -309,21 +309,20 @@ def _maybe_schedule_art_fetch(rid: int, payload: dict) -> None:
         asyncio.create_task(_safe_art_fetch(rid, art_artist, art_album))
 
 
-def _shown_from_record(bcast) -> dict | None:
-    """The payload on screen when it is a track from a record, else None:
-    what a correction made now corrects."""
-    last = bcast.last
+def _shown_from_record(last: dict | None) -> dict | None:
+    """The payload that was on screen when it is a track from a record, else
+    None: what a correction corrects."""
     if not isinstance(last, dict) or not last.get("title"):
         return None
     return last if last.get("source") == "vinyl" else None
 
 
 async def _save_correction(
-    bcast, kind: str, release_id: int, track_position: str | None,
+    kind: str, release_id: int, track_position: str | None, shown: dict | None,
 ) -> int:
     return await asyncio.to_thread(
         corrections.add, kind, release_id=release_id,
-        track_position=track_position, before=_shown_from_record(bcast),
+        track_position=track_position, before=_shown_from_record(shown),
     )
 
 

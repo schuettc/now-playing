@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 from datetime import datetime, timezone
+from pathlib import Path
 
 from aiohttp import web
 
@@ -31,6 +32,7 @@ def _newest(state) -> int | None:
 def _put_back(state, correction: dict) -> Before | None:
     """Take the correction out of whatever holds it now. Returns what the
     screen goes back to, or None when the screen is to be left alone."""
+    state.times_corrected += 1
     correction_id = correction["id"]
     if correction["kind"] == "refuse":
         state.forget_screen(correction_id)
@@ -82,11 +84,18 @@ async def undo(request: web.Request) -> web.Response:
     body = await read_body(request)
     if body is None:
         return refuse(400, "bad-request")
-    if "correction_id" in body:
-        correction_id = whole_number(body, "correction_id")
-        if correction_id is None:
-            return refuse(400, "bad-request")
-    else:
+    correction_id = whole_number(body, "correction_id")
+    if correction_id is None and "correction_id" in body:
+        return refuse(400, "bad-request")
+    fp_db_path = request.app.get("fp_db_path") or fingerprint.DEFAULT_DB_PATH
+    async with state.correcting:
+        return await _undo(state, bcast, correction_id, fp_db_path)
+
+
+async def _undo(
+    state, bcast, correction_id: int | None, fp_db_path: Path,
+) -> web.Response:
+    if correction_id is None:
         correction_id = _newest(state)
         if correction_id is None:
             return refuse(409, "nothing-to-undo")
@@ -98,8 +107,7 @@ async def undo(request: web.Request) -> web.Response:
 
     before = _put_back(state, correction)
     forgotten = await asyncio.to_thread(
-        fingerprint.forget_correction, correction_id,
-        request.app.get("fp_db_path") or fingerprint.DEFAULT_DB_PATH,
+        fingerprint.forget_correction, correction_id, fp_db_path,
     )
     # A play being written under the pick is in before its plays are restored.
     async with history._write_lock:

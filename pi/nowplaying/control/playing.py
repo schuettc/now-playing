@@ -156,10 +156,13 @@ def _after_the_track_before(
 
 
 async def _save_if_still_a_record(state, bcast, kind: str, rid: int, pos: str | None):
-    """The new correction's id, or a refusal when another source has taken
+    """Save the correction and keep the way back from it, both with what is
+    there now. Returns its id, or a refusal when another source has taken
     over while it was being saved."""
-    correction_id = await _save_correction(bcast, kind, rid, pos)
+    before = state.what_was_there(bcast.last)
+    correction_id = await _save_correction(kind, rid, pos, before.shown)
     if state.sonos_source == "vinyl":
+        state.remember(correction_id, before)
         return correction_id
     await asyncio.to_thread(corrections.mark_undone, correction_id)
     return refuse(409, "not-a-record")
@@ -170,7 +173,6 @@ async def _pick_track(state, bcast, rel: dict, rid: int, track: dict) -> int | w
     saved = await _save_if_still_a_record(state, bcast, "pick", rid, position)
     if isinstance(saved, web.Response):
         return saved
-    state.remember_screen(saved, bcast.last)
     before, prior_pick, tl = state.last_vinyl or {}, state.pick, state.side_timeline
     state.last_vinyl = _build_payload(rel, rid, track, "user-identified")
     state.pending_shazam_only.clear()
@@ -201,8 +203,7 @@ async def _pick_record(state, bcast, rel: dict, rid: int) -> int | web.Response:
     saved = await _save_if_still_a_record(state, bcast, "record", rid, None)
     if isinstance(saved, web.Response):
         return saved
-    state.remember_screen(saved, bcast.last)
-    shown = _shown_from_record(bcast)
+    shown = _shown_from_record(state.undo_stack[-1].shown)
     track = _find_title_on_release(rel, (shown or {}).get("title"))
     state.last_vinyl = _build_payload(rel, rid, track, "user-selected")
     _set_pick(state, bcast, saved, rid, None, None)
@@ -214,7 +215,6 @@ async def _refuse_guess(state, bcast, rid: int, position: str) -> int | web.Resp
     saved = await _save_if_still_a_record(state, bcast, "refuse", rid, position)
     if isinstance(saved, web.Response):
         return saved
-    state.remember_screen(saved, bcast.last)
     state.dismissed_guesses[(rid, position)] = asyncio.get_running_loop().time()
     pending = state.pending_guess
     if (
@@ -253,7 +253,13 @@ async def say_playing(request: web.Request) -> web.Response:
     named = _read_named(await read_body(request))
     if named is None:
         return refuse(400, "bad-request")
-    refused, rid, position = named
+    async with state.correcting:
+        return await _correct(state, bcast, *named)
+
+
+async def _correct(
+    state, bcast, refused: bool, rid: int, position: str | None,
+) -> web.Response:
     if state.sonos_source != "vinyl":
         return refuse(409, "not-a-record")
     rel = await asyncio.to_thread(discogs_catalog.get_release, rid)

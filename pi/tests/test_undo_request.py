@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import asyncio
+import time
 from datetime import timedelta
+from unittest import mock
 
 import pytest
 
@@ -137,6 +139,53 @@ async def test_undoing_a_record_and_a_refusal():
         assert await pi.undo() == said
         assert not pi.orch._guess_is_dismissed_for(pi.state, RID, "A5")
         assert _screen(pi) == before
+
+
+def _slowly(name: str):
+    """The corrections function, taking long enough for another request to
+    get in."""
+    real = getattr(corrections, name)
+
+    def slow(*a, **kw):
+        time.sleep(0.1)
+        return real(*a, **kw)
+
+    return mock.patch.object(corrections, name, new=slow)
+
+
+async def test_two_picks_at_once_each_keep_what_the_other_left():
+    with _pi() as pi:
+        await pi.shazam("A2")
+        with _slowly("add"):
+            first, second = await asyncio.gather(pi.pick("A3"), pi.pick("B2"))
+        kept = {b.correction_id: b.shown for b in pi.state.undo_stack}
+        assert list(kept) == [first, second]
+        for cid, shown in kept.items():
+            assert corrections.get(cid)["before"]["title"] == shown["title"]
+        assert corrections.get(second)["before"]["pick"] == first
+
+
+async def test_a_match_while_a_pick_is_saved_leaves_one_way_back():
+    with _pi() as pi:
+        await pi.shazam("A2")
+        with _slowly("add"):
+            picking = asyncio.create_task(pi.pick("B2"))
+            await asyncio.sleep(0.05)
+            await pi.shazam("A3")
+            cid = await picking
+        kept = pi.state.undo_stack[-1]
+        assert corrections.get(cid)["before"]["title"] == kept.shown["title"]
+        assert kept.last_vinyl["title"] == kept.shown["title"]
+
+
+async def test_a_pick_made_during_an_undo_waits_for_it():
+    with _pi() as pi:
+        await pi.shazam("A2")
+        await pi.pick("A3")
+        with _slowly("mark_undone"):
+            _, cid = await asyncio.gather(pi.undo(), pi.pick("B2"))
+        assert corrections.get(cid)["before"]["title"] == "Till My Head Falls Off"
+        _held(pi, "B2")
 
 
 async def test_undo_goes_back_to_a_record_whose_track_is_not_known():
