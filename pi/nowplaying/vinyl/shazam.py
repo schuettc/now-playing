@@ -15,6 +15,7 @@ backs off on transient failures. See ``docs/features/shazam-circuit-breaker``.
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 from pathlib import Path
 from typing import Optional
@@ -22,6 +23,11 @@ from typing import Optional
 from .ratelimit import make_shazam_breaker
 
 logger = logging.getLogger(__name__)
+
+# A match takes one to a few seconds. When Shazam turns a request away,
+# shazamio retries inside `recognize` for 100 seconds or more, and every clip
+# behind this one waits. Heartbeats are 15s apart, so give up well before that.
+SHAZAM_TIMEOUT_S = 10.0
 
 # Module-level singleton. Process-local — orchestrator is single-process.
 _breaker = make_shazam_breaker()
@@ -46,7 +52,8 @@ async def identify(wav_path: Path) -> Optional[dict]:
     heuristic backdate.
 
     If the circuit breaker is open, returns ``None`` immediately so the
-    cascade falls through to "unmatched" without contacting Shazam.
+    cascade falls through to "unmatched" without contacting Shazam. A call
+    that takes longer than ``SHAZAM_TIMEOUT_S`` is a miss in the same way.
     """
     try:
         from shazamio import Shazam
@@ -62,7 +69,12 @@ async def identify(wav_path: Path) -> Optional[dict]:
     _breaker.record_attempt()
     shazam = Shazam()
     try:
-        result = await shazam.recognize(str(wav_path))
+        async with asyncio.timeout(SHAZAM_TIMEOUT_S):
+            result = await shazam.recognize(str(wav_path))
+    except TimeoutError:
+        _breaker.record_failure(rate_limited=False)
+        logger.warning("shazam: no answer in %.0fs; treating the clip as a miss", SHAZAM_TIMEOUT_S)
+        return None
     except Exception as exc:  # noqa: BLE001
         _breaker.record_failure(rate_limited=_is_rate_limited(exc))
         raise
