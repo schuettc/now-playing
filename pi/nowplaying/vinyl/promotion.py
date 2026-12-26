@@ -2,7 +2,7 @@
 
 Called fire-and-forget from the orchestrator's coverage-promotion step
 whenever it knows which track is playing and where in it the clip sits:
-from a user pin (ground truth, set via /api/identify or the kiosk
+from a user's pick (ground truth, from the search page or the kiosk
 tracklist), from a strong fingerprint anchor, or, for a discovered
 (MBID-only) release, from a recent Shazam confirmation. Promotion writes
 fingerprints for that track so the next play matches locally.
@@ -425,7 +425,7 @@ async def schedule_backfill_promotions(
     correction_id: int | None = None,
 ) -> int:
     """Retroactively promote heartbeat clips captured between the last
-    audible-edge and the pin click moment.
+    start of the picked song and the pick itself.
 
     Closes the "user clicks N seconds after needle drop, refs from those
     first N seconds never captured" gap. Reads clip files from

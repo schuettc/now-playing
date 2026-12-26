@@ -27,6 +27,7 @@ from nowplaying.control._shared import (  # noqa: E402
     _is_fresh_side_first_track_for_pin,
 )
 from nowplaying.control.pin_track import _schedule_pin_backfill  # noqa: E402
+from nowplaying.orchestrator.pick import Pick  # noqa: E402
 from nowplaying.orchestrator.state import State  # noqa: E402
 
 
@@ -83,6 +84,8 @@ def test_gate_passes_when_session_set_empty_and_snapshot_matches():
 
 
 async def _run_schedule(state, *, release_id, track_position, prior_track_position):
+    now = datetime.now(timezone.utc)
+    state.pick = Pick(7, release_id, track_position, now, now, 200.0)
     _schedule_pin_backfill(
         state, release_id, track_position, duration_s=200.0,
         prior_track_position=prior_track_position,

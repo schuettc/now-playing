@@ -4,16 +4,23 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 
 from nowplaying import art_cache
+from nowplaying.history import corrections
 from nowplaying.orchestrator._prediction_advance import (
     follow_match_on_timeline,
     iso_z,
 )
-from nowplaying.orchestrator.pin import ASSUMED_LOCK_POSITION_S, MIN_PIN_TTL_S
+from nowplaying.orchestrator.pick import Pick
+from nowplaying.orchestrator.side_timeline import boundary_window_s
 
 log = logging.getLogger("nowplaying.control")
+
+# With nothing to say when the picked song started, assume it began this long
+# ago, and never more than a third of its length: people pick a song a little
+# after it starts, not as it ends.
+ASSUMED_POSITION_S = 45.0
 
 # Maximum age (seconds) of an audible-edge entry that's still considered
 # usable for estimating the initial track-position at pin time. Matches
@@ -72,9 +79,8 @@ def _no_other_track_seen(state, pin_track_position: str) -> bool:
     the pin's position since the last audible-edge.
 
     The snapshot-only checks (_pin_matches_last_vinyl, _pin_matches_anchor)
-    always pass at gate time because `_apply_pin_to_locked` has overwritten
-    `last_vinyl["track_position"]` to the pin's position by then; this check
-    guards that path via session memory.
+    always pass once ``last_vinyl`` shows the picked track; this check guards
+    that path via session memory.
     """
     seen = getattr(state, "tracks_seen_since_audible_edge", None) or set()
     return not any(pos != pin_track_position for pos in seen)
@@ -165,11 +171,9 @@ def _estimate_initial_track_position_s(
     release_id: int,
     track_position: str,
     now_mono: float,
-) -> float:
-    """Estimate where in the track the user is at pin time, in seconds.
-
-    Used by pin-driven coverage promotion to tag fingerprint refs at
-    correct positions within the track audio.
+) -> float | None:
+    """Estimate where in the track the user is at pin time, in seconds, when
+    nothing told us when the song began (``State.song_began_at``).
 
     Estimation order (reliable cues only — never dead-reckoned drift):
     1. Fingerprint anchor on the SAME track being pinned: extrapolate
@@ -181,9 +185,7 @@ def _estimate_initial_track_position_s(
        only this one track.
     3. Shazam first-miss after a recent confirm.
 
-    Returns ``None`` when no cue exists, so each caller picks its own default:
-    ref-tagging assumes track-start (0.0); the lock hold assumes
-    ``ASSUMED_LOCK_POSITION_S``.
+    Returns ``None`` when no cue exists.
     """
     anchor_pos = _anchor_position_s(state, release_id, track_position, now_mono)
     if anchor_pos is not None:
@@ -218,20 +220,19 @@ def _audible_edge_unix_ts(state) -> int | None:
 
 def _follow_pick_on_timeline(state) -> None:
     """Make the side timeline follow the track the user just picked (now in
-    ``state.last_vinyl``), and show that track with the timeline's start.
-
-    A pick of the track the timeline already holds keeps its start; any
-    other pick starts the timeline there at ``state.track_started_at``.
-    """
+    ``state.last_vinyl``), on the pick's clock, so that when its time is up
+    the timeline moves on from the same moment. When only the record was
+    picked the song goes on, with the start it had."""
     follow_match_on_timeline(
         state, started_at=state.track_started_at, supplied_start=False,
     )
     tl = state.side_timeline
-    if tl is None or state.last_vinyl is None:
+    if tl is None:
         return
-    start = iso_z(tl.started_at)
-    state.track_started_at = start
-    state.last_vinyl["track_started_at"] = start
+    if state.picked_track is not None:
+        tl.started_at = state.picked_track.started_at
+    state.track_started_at = iso_z(tl.started_at)
+    state.last_vinyl["track_started_at"] = state.track_started_at
 
 
 def _now_iso() -> str:
@@ -276,96 +277,120 @@ def _maybe_schedule_art_fetch(rid: int, payload: dict) -> None:
         asyncio.create_task(_safe_art_fetch(rid, art_artist, art_album))
 
 
-def _apply_user_track_pin(
-    state,
-    rid: int,
-    pos: str,
-    matched: dict,
-    reliable_position_s: float | None = None,
-) -> None:
-    """Set ``state.user_track_pin`` for a user-confirmed track identity.
+def _shown_identity(bcast) -> dict | None:
+    """The track on screen from a record, or None: what a correction made
+    now corrects."""
+    last = getattr(bcast, "_last", None)
+    if not isinstance(last, dict) or not last.get("title"):
+        return None
+    return last if last.get("source") == "vinyl" else None
 
-    Shared by ``identify_clip`` (full search flow) and ``pin_track``
-    (locked-album fast path).  Keeps the pin shape single-sourced.
 
-    A manual lock is authoritative but *scaling*: its hold is derived from an
-    estimate of where in the track the user locked, using reliable cues only.
-    Priority for that position:
+async def _save_correction(
+    bcast, kind: str, release_id: int, track_position: str | None,
+) -> int:
+    return await asyncio.to_thread(
+        corrections.add, kind, release_id=release_id,
+        track_position=track_position, before=_shown_identity(bcast),
+    )
 
-      1. ``reliable_position_s`` — a caller-supplied authoritative position
-         (``identify`` passes the fresh-side audible-edge elapsed, which has
-         no age cap). Pass ``None`` when the caller has no such cue.
-      2. ``_estimate_initial_track_position_s`` — fingerprint anchor /
-         capped audible-edge / Shazam first-miss.
-      3. ``ASSUMED_LOCK_POSITION_S`` — no cue at all; assume the user locked
-         a bit into the song rather than at t=0.
 
-    Drift-prone dead-reckoning backdates (predicted-advance start, prior-track
-    chaining) are deliberately NOT consulted — they can only shorten a lock,
-    which is the failure mode this scaling model replaces. The hold is
-    ``duration − lock_position`` (floored at ``MIN_PIN_TTL_S``); it decays over
-    its final ``LOCK_DECAY_WINDOW_S`` rather than ending on a hard cliff (see
-    ``pin._pin_in_decay`` / ``pin._pin_confidence``).
-    """
+def _song_began_at(state, rid: int, pos: str | None, now: datetime) -> datetime | None:
+    """When the song playing now began, if a gap or the first sound of its
+    side told us and that still is this song. It isn't once the track the
+    timeline has been following since then has reached its listed end; for a
+    pick of the track after it, near enough to the end is enough, because the
+    pick is itself the news that the song has changed."""
+    began = state.song_began_at
+    tl = state.side_timeline
+    if began is None or tl is None:
+        return began
+    if (tl.release_id, tl.position) == (rid, pos):
+        return began
+    end = tl.expected_end()
+    if end is None:
+        return began
+    after = tl.tracks[tl.index + 1] if tl.has_next() else {}
+    if tl.release_id == rid and after.get("position") == pos:
+        end -= timedelta(seconds=boundary_window_s(tl.tracks, tl.index))
+    return began if now < end else None
+
+
+def _song_started_at(
+    state, rid: int, pos: str, duration_s: float | None, now: datetime,
+    reliable_position_s: float | None,
+) -> datetime:
+    """When the picked song started: the gap or first sound that began it;
+    else ``reliable_position_s``, how far in the caller knows it to be; else
+    the weaker cues (``_estimate_initial_track_position_s``); else the side
+    timeline's start when it already follows this track; else
+    ``ASSUMED_POSITION_S`` ago. A start that would put the song's end in the
+    past is another song's, and is passed over."""
+    def ago(seconds: float | None) -> datetime | None:
+        return None if seconds is None else now - timedelta(seconds=seconds)
+
+    tl = state.side_timeline
+    on_timeline = tl is not None and (tl.release_id, tl.position) == (rid, pos)
     now_mono = asyncio.get_running_loop().time()
-    est = (
-        reliable_position_s
-        if reliable_position_s is not None
-        else _estimate_initial_track_position_s(state, rid, pos, now_mono)
-    )
-    track_dur = matched.get("duration_seconds")
-    # Ref-tagging assumes track-start when there's no cue (forward coverage);
-    # the lock hold assumes the user locked a bit in — but never "almost over".
-    # Cap the assumption at a third of the track so locking a short track (or
-    # one that just started) doesn't assume it's nearly done and collapse the
-    # hold. See docs/features/advance-on-shazam-quiet-records/.
-    initial_track_position_s = est if est is not None else 0.0
-    if est is not None:
-        lock_position_s = est
-    elif track_dur is not None:
-        lock_position_s = min(float(ASSUMED_LOCK_POSITION_S), float(track_dur) / 3.0)
+    for start in (
+        state.song_began_at,
+        ago(reliable_position_s),
+        ago(_estimate_initial_track_position_s(state, rid, pos, now_mono)),
+        tl.started_at if on_timeline else None,
+    ):
+        if start is None or start > now:
+            continue
+        if duration_s is None or (now - start).total_seconds() < duration_s:
+            return start
+    assumed = ASSUMED_POSITION_S
+    if duration_s is not None:
+        assumed = min(assumed, duration_s / 3.0)
+    return now - timedelta(seconds=assumed)
+
+
+def _set_pick(
+    state, correction_id: int, rid: int, pos: str | None, duration_s: float | None,
+    *, reliable_position_s: float | None = None, started_at: datetime | None = None,
+) -> Pick:
+    """Make the track (or with no ``pos`` only the record) the user named
+    the pick, in place of any before it, and make the timeline follow it.
+    ``state.last_vinyl`` already shows it.
+
+    ``started_at`` is given when the user has said the song starts now.
+    """
+    now = datetime.now(timezone.utc)
+    duration_s = float(duration_s) if duration_s else None
+    if started_at is not None:
+        state.song_began_at = started_at
+    elif pos is not None:
+        state.song_began_at = _song_began_at(state, rid, pos, now)
+        started_at = _song_started_at(
+            state, rid, pos, duration_s, now, reliable_position_s,
+        )
+        if (
+            state.song_began_at is not None and started_at != state.song_began_at
+        ):
+            state.song_began_at = None  # longer ago than the song is
     else:
-        lock_position_s = float(ASSUMED_LOCK_POSITION_S)
-    duration = (
-        None
-        if track_dur is None
-        else max(MIN_PIN_TTL_S, int(round(track_dur - lock_position_s)))
+        started_at = now
+    state.end_pick("changed")
+    state.pick = Pick(
+        correction_id=correction_id, release_id=rid, track_position=pos,
+        picked_at=now, started_at=started_at, duration_s=duration_s,
     )
-    state.user_track_pin = {
-        "release_id": rid,
-        "track_position": pos,
-        "monotonic_ts": now_mono,
-        "duration_seconds": duration,
-        # Where the audio actually is in the track at pin time. Pin-driven
-        # coverage promotion adds elapsed-since-pin to this to compute the
-        # current ref's track_position_s. Without this, refs get tagged at
-        # position 0+elapsed even when the user clicks mid-track, polluting
-        # the cohort with mis-labeled positions.
-        "initial_track_position_s": initial_track_position_s,
-    }
-    state.pin_different_track_streak = 0
-    # Anchor track_started_at to the SAME lock position the hold uses, so when
-    # the lock decays at its expected track-end the predicted-advance path
-    # (which reads track_started_at) agrees the track is ending instead of
-    # re-suppressing from a stale "just started now" elapsed.
-    state.track_started_at = time.strftime(
-        "%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - lock_position_s),
-    )
-    # A manual identify IS a recognition — record it in session memory just
-    # like a Shazam/fingerprint confirm does. Without this, on a Shazam-quiet
-    # side (user identifies A1, no Shazam hit) the set stays empty, so when A2
-    # is later pinned the fresh-side gate sees "no other track seen" and
-    # mis-classifies A2 as first-track-of-side, backfilling from the side edge
-    # and sweeping up A1's audio. Use raw `pos` to match the recognition
-    # convention in _heartbeat_handlers / _prediction_advance.
-    # See docs/features/advance-on-shazam-quiet-records/.
-    seen = getattr(state, "tracks_seen_since_audible_edge", None)
-    if isinstance(seen, set):
-        seen.add(pos)
-    # Stamp wall-clock so the next pin's backfill window anchors to this
-    # pin (not the older Shazam-confirm) when they're on the same album lock.
-    state.last_pin_unix_ts = int(time.time())
+    if pos is not None:
+        # A pick is a recognition: a later pick on this side must not take
+        # its own track for the first one of the side.
+        state.tracks_seen_since_audible_edge.add(pos)
+        state.track_started_at = iso_z(started_at)
+        state.last_vinyl["track_started_at"] = state.track_started_at
+    state.last_vinyl["pick"] = {"id": correction_id, "track_position": pos}
+    state.last_vinyl_confidence_set_at = asyncio.get_running_loop().time()
+    state.predicted_position = None
+    state.pending_guess = None
+    _follow_pick_on_timeline(state)
     log.info(
-        "pin applied: release=%s pos=%s initial_track_position_s=%.1f duration=%s",
-        rid, pos, initial_track_position_s, duration,
+        "pick set: correction=%s release=%s pos=%s started=%s duration=%s",
+        correction_id, rid, pos, iso_z(started_at), duration_s,
     )
+    return state.pick

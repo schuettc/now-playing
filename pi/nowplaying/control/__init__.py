@@ -19,7 +19,6 @@ from nowplaying.discogs import catalog as discogs_catalog
 from nowplaying.vinyl.runtime import to_now_playing_vinyl
 
 from nowplaying.control._shared import (
-    _apply_user_track_pin,
     _maybe_schedule_art_fetch,
     _now_iso,
     _safe_art_fetch,
@@ -38,7 +37,6 @@ from nowplaying.control.identify import (
 from nowplaying.control.mark_wrong import mark_wrong
 from nowplaying.control.next import (
     _advance_last_vinyl,
-    _advance_pin_if_active,
     _current_side,
     _find_next_on_side,
     _find_position_index,
@@ -91,11 +89,9 @@ __all__ = [
     "select_release",
     "to_now_playing_vinyl",
     "_advance_last_vinyl",
-    "_advance_pin_if_active",
     "_apply_identify_payload_overrides",
     "_apply_identify_state",
     "_apply_select_state",
-    "_apply_user_track_pin",
     "_bad_pin_request",
     "_build_artist_groups",
     "_build_identify_payload",

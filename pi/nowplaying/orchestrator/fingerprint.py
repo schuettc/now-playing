@@ -35,7 +35,7 @@ def _build_fingerprint_payload(
     payload.pop("duration_seconds", None)
     for tr in (payload.get("tracklist") or []):
         # Tracklist entries built by the blind path use the "position" key;
-        # entries built by the confirmation overlay or pin path use
+        # entries built by the confirmation overlay use
         # "track_position".  Check both so this helper is correct regardless of
         # how last_vinyl was originally constructed (e.g. via blind discovery
         # followed by a confirmation hit on the same album).

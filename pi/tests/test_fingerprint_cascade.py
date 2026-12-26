@@ -43,9 +43,8 @@ def orch_with_lock(tmp_path):
     orch.state.idle_task = None
     orch.state.unmatched_streak = 5
     orch.state.predicted_position = {"track_position": "D2"}
-    # Default: no pin set. Pin-driven promotion tests opt in by
-    # overriding this attribute on the fixture.
-    orch.state.user_track_pin = None
+    # Default: no pick.
+    orch.state.pick = orch.state.picked_track = None
     # Default: no fingerprint anchor. Anchor-driven coverage promotion
     # (added 2026-05-19) reads this; tests that need the anchor path
     # active opt in by overriding.
@@ -289,20 +288,17 @@ def test_fallback_single_hit_above_threshold_passes(orch_with_lock, monkeypatch,
     assert orch_with_lock.state.unmatched_streak == 0
 
 
-# ── _schedule_coverage_promotion (coverage-driven pin path) ─────────────
+# ── _schedule_coverage_promotion (coverage-driven promotion) ─────────────
 #
 # These tests verify the synchronous gate checks. The async integration
 # tests are in test_orchestrator_coverage_promotion.py.
 
 
-def test_pin_promotion_skipped_when_disabled(orch_with_lock, monkeypatch):
+def test_nothing_is_learned_from_a_pick_with_fingerprints_off(orch_with_lock, monkeypatch):
     """fingerprint_enabled=False → no task scheduled."""
     from nowplaying.vinyl import promotion as prom
     orch_with_lock.fingerprint_enabled = False
-    orch_with_lock.state.user_track_pin = {
-        "release_id": 12345, "track_position": "D2",
-        "monotonic_ts": 100.0, "duration_seconds": None,
-    }
+    orch_with_lock.state.picked_track = mock.MagicMock()
     monkeypatch.setattr(prom, "should_promote_for_coverage", lambda *a, **kw: True)
     captured: list = []
     monkeypatch.setattr(asyncio, "create_task", lambda c: captured.append(c) or mock.MagicMock())
@@ -310,108 +306,20 @@ def test_pin_promotion_skipped_when_disabled(orch_with_lock, monkeypatch):
     assert captured == []
 
 
-def test_pin_promotion_skipped_when_no_pin(orch_with_lock, monkeypatch):
-    """No pin → no task scheduled."""
+def test_nothing_is_learned_without_a_pick_or_an_anchor(orch_with_lock, monkeypatch):
     from nowplaying.vinyl import promotion as prom
-    orch_with_lock.state.user_track_pin = None
     monkeypatch.setattr(prom, "should_promote_for_coverage", lambda *a, **kw: True)
     captured: list = []
     monkeypatch.setattr(asyncio, "create_task", lambda c: captured.append(c) or mock.MagicMock())
     _run(orch_with_lock._schedule_coverage_promotion(b"wav", -20.0))
     assert captured == []
-
-
-def test_pin_promotion_skipped_when_pin_ttl_expired(orch_with_lock, monkeypatch):
-    """Expired pin (now - monotonic_ts > duration + buffer) → no task."""
-    from nowplaying.vinyl import promotion as prom
-    # Build a pin whose TTL is definitely expired.
-    orch_with_lock.state.user_track_pin = {
-        "release_id": 12345, "track_position": "D2",
-        "monotonic_ts": -1e9, "duration_seconds": 10,
-    }
-    monkeypatch.setattr(prom, "should_promote_for_coverage", lambda *a, **kw: True)
-    captured: list = []
-
-    async def driver():
-        loop_create = asyncio.get_running_loop().create_task
-
-        def capture(coro):
-            captured.append(coro)
-            return loop_create(asyncio.sleep(0))
-
-        monkeypatch.setattr(asyncio, "create_task", capture)
-        await orch_with_lock._schedule_coverage_promotion(b"wav", -20.0)
-
-    _run(driver())
-    assert captured == []
-
-
-def test_pin_promotion_skipped_when_no_track_position(orch_with_lock, monkeypatch):
-    """Pin present but track_position empty → no task."""
-    from nowplaying.vinyl import promotion as prom
-    orch_with_lock.state.user_track_pin = {
-        "release_id": 12345, "track_position": "",
-        "monotonic_ts": 100.0, "duration_seconds": None,
-    }
-    monkeypatch.setattr(prom, "should_promote_for_coverage", lambda *a, **kw: True)
-    captured: list = []
-    monkeypatch.setattr(asyncio, "create_task", lambda c: captured.append(c) or mock.MagicMock())
-    _run(orch_with_lock._schedule_coverage_promotion(b"wav", -20.0))
-    assert captured == []
-
-
-def test_pin_promotion_creates_task_with_correct_args(
-    orch_with_lock, monkeypatch,
-):
-    """Valid pin + clip → maybe_promote called with pin's release_id,
-    pos, and elapsed-since-pin as track_position_s."""
-    from nowplaying.vinyl import promotion as prom
-    from nowplaying.orchestrator.streaming_idle import MUSIC_DB
-    captured: dict = {}
-
-    async def fake_maybe_promote(**kwargs):
-        captured.update(kwargs)
-        return True
-
-    monkeypatch.setattr(prom, "maybe_promote", fake_maybe_promote)
-    # Coverage check: always report a gap so the task fires.
-    monkeypatch.setattr(prom, "should_promote_for_coverage", lambda *a, **kw: True)
-
-    async def driver():
-        now = asyncio.get_running_loop().time()
-        orch_with_lock.state.user_track_pin = {
-            "release_id": 99,
-            "track_position": "B3",
-            "monotonic_ts": now - 7.5,
-            "duration_seconds": None,
-        }
-        await orch_with_lock._schedule_coverage_promotion(
-            b"wavbytes", MUSIC_DB + 5.0,
-        )
-        # Yield until the fire-and-forget task completes.
-        for _ in range(50):
-            if captured:
-                return
-            await asyncio.sleep(0.01)
-
-    _run(driver())
-    assert captured["release_id"] == 99
-    assert captured["track_position"] == "B3"
-    # Elapsed is approximately 7.5s (loop has barely advanced).
-    assert 7.0 <= captured["track_position_s"] <= 8.5
-    assert captured["wav_bytes"] == b"wavbytes"
-    # No shazam_result / llm / recent_history kwargs (removed in
-    # `promotion-on-confirmation`).
-    assert "shazam_result" not in captured
-    assert "llm" not in captured
-    assert "recent_history" not in captured
 
 
 def test_fallback_no_hits_schedules_coverage_promotion(
     orch_with_lock, monkeypatch, tmp_path,
 ):
     """`_try_fingerprint_fallback` no-hit branch invokes the coverage-driven
-    promotion helper (previously: _maybe_schedule_pin_promotion)."""
+    promotion helper."""
     clip = tmp_path / "clip.wav"
     clip.write_bytes(b"fake")
     from nowplaying.vinyl import fingerprint as fp
@@ -439,9 +347,8 @@ def test_unmatched_method_routes_to_fingerprint_fallback(
 
     Before the fix, `_handle_non_shazam_heartbeat` checked `if method is None:`
     but recognize_proto always returns `match_method="unmatched"` on a Shazam
-    miss. This meant `_try_fingerprint_fallback` (and therefore
-    `_maybe_schedule_pin_promotion`) was never called on a real Shazam miss,
-    so fp_refs stayed empty no matter how many times a user pinned a track.
+    miss. This meant `_try_fingerprint_fallback` was never called on a real
+    Shazam miss, so fp_refs stayed empty.
     """
     clip = tmp_path / "clip.wav"
     clip.write_bytes(b"fake")

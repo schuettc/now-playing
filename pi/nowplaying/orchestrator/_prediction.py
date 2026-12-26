@@ -6,7 +6,7 @@ Each sub-module owns one concern (under 500 LOC):
                             _republish_current_prediction, …)
   _prediction_unmatched   — unmatched-heartbeat routing (_handle_unmatched_*,
                             _seed_prediction_from_last_vinyl, _publish_needs_id, …)
-  _prediction_shazam_gate — Shazam gate, pin application, idle timer
+  _prediction_shazam_gate — Shazam gate, picks against matches, idle timer
 
 Re-exports _build_predicted_payload so patch paths that reference
 ``nowplaying.orchestrator._prediction._build_predicted_payload``
@@ -27,7 +27,7 @@ class PredictionMixin(
     _UnmatchedMixin,
     _ShazamGateMixin,
 ):
-    """Unmatched heartbeat routing, prediction/advance, pin and idle logic.
+    """Unmatched heartbeat routing, prediction/advance, pick and idle logic.
 
     All state is accessed via ``self.state``, ``self.bcast``,
     ``self.fingerprint_enabled``, and ``self.llm`` —

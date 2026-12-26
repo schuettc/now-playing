@@ -2,21 +2,22 @@
 from __future__ import annotations
 
 import asyncio
-import dataclasses
-import time
+from datetime import datetime, timedelta
 
 from aiohttp import web
 
 from nowplaying.discogs import catalog as discogs_catalog
 from nowplaying.vinyl import promotion
 
+from nowplaying.orchestrator.pick import Pick
+
 from nowplaying.control._shared import (
-    _apply_user_track_pin,
     _audible_edge_unix_ts,
-    _follow_pick_on_timeline,
     _is_fresh_side_first_track_for_pin,
     _maybe_schedule_art_fetch,
     _now_iso,
+    _save_correction,
+    _set_pick,
     _tracklist_from_release,
     log,
 )
@@ -25,13 +26,15 @@ from nowplaying.control._shared import (
 def _schedule_pin_backfill(
     state, release_id: int, track_position: str, duration_s: float | None,
     prior_track_position: str | None = None,
-    prior_pin_unix_ts: int | None = None,
-    prior_pin_duration_seconds: float | int | None = None,
+    prior_pick: Pick | None = None,
+    ran_out_at: datetime | None = None,
 ) -> None:
-    """Fire retroactive coverage promotion for clips that pre-date this pin.
+    """Fire retroactive coverage promotion for clips that pre-date this pick.
 
-    Two boundary sources, tried in order:
+    Three boundary sources, tried in order:
 
+    0. ``state.song_began_at``: a gap or the first sound of the side says
+       when this song began.
     1. Fresh-side-first-track: audible-edge is a reliable bound because
        a vinyl side begins with silence and we've seen exactly one
        audible edge since. Works only for the first track of a side.
@@ -46,14 +49,15 @@ def _schedule_pin_backfill(
     which applies the cross-cohort guard per clip — so a stale boundary
     or wrong pin can't poison the cohort.
     """
-    pin_ts = int(time.time())
-    edge_ts: int | None = None
-    if _is_fresh_side_first_track_for_pin(state, release_id, track_position):
+    pin_ts = int(state.pick.picked_at.timestamp())
+    began = state.song_began_at
+    edge_ts = int(began.timestamp()) if began is not None else None
+    if edge_ts is None and _is_fresh_side_first_track_for_pin(state, release_id, track_position):
         edge_ts = _audible_edge_unix_ts(state)
     if edge_ts is None:
         edge_ts = _predicted_transition_boundary(
-            state, track_position, prior_track_position,
-            prior_pin_unix_ts=prior_pin_unix_ts,
+            state, track_position, prior_track_position, prior_pick,
+            ran_out_at,
         )
     if edge_ts is None:
         log.info(
@@ -61,21 +65,10 @@ def _schedule_pin_backfill(
             release_id, track_position,
         )
         return
-    # Tighten the window when the boundary derives from a prior pin: the
-    # prior track plays AFTER its pin timestamp, so clips in
-    # [prior_pin_ts, prior_pin_ts + prior_pin_duration_seconds] are
-    # actually the PRIOR track's audio. Skip them by advancing the lower
-    # bound to the prior track's expected end. Audible-edge path is
-    # untouched (no prior pin → no tightening). When prior duration is
-    # unknown (no catalog data), behavior matches today.
-    # See docs/features/backfill-window-assumes-boundary-is-track-start/.
-    if (
-        prior_pin_unix_ts is not None
-        and prior_pin_duration_seconds is not None
-    ):
-        prior_track_end = int(prior_pin_unix_ts) + int(prior_pin_duration_seconds)
-        if prior_track_end > edge_ts:
-            edge_ts = prior_track_end
+    # The clips from an earlier pick up to its song's end are that song's.
+    if began is None and prior_pick is not None and prior_pick.duration_s is not None:
+        prior_end = prior_pick.started_at + timedelta(seconds=prior_pick.duration_s)
+        edge_ts = max(edge_ts, int(prior_end.timestamp()))
     asyncio.create_task(
         promotion.schedule_backfill_promotions(
             release_id=release_id,
@@ -83,46 +76,29 @@ def _schedule_pin_backfill(
             audible_edge_unix_ts=edge_ts,
             pin_unix_ts=pin_ts,
             duration_s=duration_s,
+            correction_id=state.pick.correction_id,
         ),
     )
 
 
 def _predicted_transition_boundary(
     state, track_position: str, prior_track_position: str | None,
-    *,
-    prior_pin_unix_ts: int | None = None,
+    prior_pick: Pick | None, ran_out_at: datetime | None,
 ) -> int | None:
-    """Return the boundary unix ts when the pin represents a mid-side
-    transition that warrants backfill, else None.
+    """The unix time from which clips can be the picked track's, when it is
+    another track than the one confirmed before it; else None.
 
-    The boundary is `max(last_shazam_match_unix_ts, prior_pin_unix_ts)`,
-    ignoring Nones. This handles chained pins on the same album lock:
-    after pinning B6 the prior-pin ts becomes the floor for B7's backfill
-    window, so the window can't sweep up B6's audio when the last
-    Shazam-confirm predates B6.
-
-    `prior_pin_unix_ts` is the value of `state.last_pin_unix_ts` as
-    captured BEFORE the current pin's `_apply_user_track_pin` stamp
-    clobbered it. Reading `state.last_pin_unix_ts` directly would yield
-    `pin_ts` for every pin → degenerate `[pin_ts, pin_ts]` window.
-    See docs/features/pin-backfill-boundary-clobbered-by-self/.
-
-    Gates:
-      - pin's track_position differs from prior_track_position
-      - at least one of (last_shazam_match_unix_ts, prior_pin_unix_ts) is set
-
-    No max-age cap on the boundary: idle cleanup clears both timestamps
-    after ~2 min of silence, and the cross-cohort guard at clip-write
-    time catches mis-labeled audio. See
-    docs/features/remove-predicted-transition-max-age/.
-    """
+    It is the latest of what is known to have come before this song: the
+    last Shazam confirmation, the pick before this one, and the listed end
+    of the track before when the timeline ran it out (``ran_out_at``)."""
     if prior_track_position is None or prior_track_position == track_position:
         return None
-    last_shazam = getattr(state, "last_shazam_match_unix_ts", None)
-    candidates = [int(t) for t in (last_shazam, prior_pin_unix_ts) if t is not None]
-    if not candidates:
-        return None
-    return max(candidates)
+    candidates = [state.last_shazam_match_unix_ts]
+    if prior_pick is not None:
+        candidates.append(int(prior_pick.picked_at.timestamp()))
+    if ran_out_at is not None:
+        candidates.append(int(ran_out_at.timestamp()))
+    return max((int(t) for t in candidates if t is not None), default=None)
 
 
 def _bad_pin_request(reason: str, error: str) -> web.Response:
@@ -169,74 +145,6 @@ def _parse_pin_request_body(body: dict) -> tuple[int, str]:
     Raises ValueError/KeyError/TypeError on missing or malformed fields;
     the caller maps to a 400 `bad-request` response."""
     return int(body["release_id"]), str(body["track_position"])
-
-
-@dataclasses.dataclass(slots=True)
-class _PinStateResult:
-    """Values produced by :func:`_apply_pin_state` consumed by ``pin_track``."""
-    canonical_pos: str
-    title: str | None
-    duration: int | None
-    pin_ttl_seconds: int | None
-    prior_pos: str | None
-    prior_pin_unix_ts: int | None
-    prior_pin_duration_seconds: float | int | None
-
-
-def _apply_pin_state(
-    state, locked: dict, rid: int, matched: dict, pos: str,
-) -> _PinStateResult:
-    """Overlay the pinned track, update orchestrator state, apply the pin.
-
-    Captures pre-mutation priors for the backfill scheduler, overlays the
-    pinned track onto the locked payload, clears ``predicted_position``, and
-    refreshes the confidence stamp for fresh-start pins. The pin's hold and
-    ``state.track_started_at`` are both derived from reliable position cues
-    inside :func:`_apply_user_track_pin` — this function passes no backdate,
-    so drift-prone dead-reckoning can never shorten the lock.
-
-    Returns a :class:`_PinStateResult` with all values the caller needs to
-    schedule backfill, log, and build the response.
-    """
-    now_iso = _now_iso()
-    prior_pos = (locked or {}).get("track_position")
-    canonical_pos, title, duration = _apply_pin_to_locked(
-        locked, matched, pos, now_iso,
-    )
-    is_different_track = prior_pos != canonical_pos
-    state.predicted_position = None
-    if is_different_track:
-        # Fresh-start: this track just began per the user. Refresh the
-        # confidence stamp so state-decay does not fire on the prior
-        # track's stale age the moment the pin TTL expires.
-        state.last_vinyl_confidence_set_at = asyncio.get_running_loop().time()
-    # Capture `state.last_pin_unix_ts` and the prior pin's duration BEFORE
-    # `_apply_user_track_pin` clobbers them. The backfill scheduler needs the
-    # PRIOR pin's timestamp (or None for the first pin) to compute the window
-    # lower bound, and the prior duration to advance it past the prior track's
-    # expected end (clips before that end contain prior-track audio).
-    # See docs/features/pin-backfill-boundary-clobbered-by-self/ and
-    # docs/features/backfill-window-assumes-boundary-is-track-start/.
-    prior_pin_unix_ts = getattr(state, "last_pin_unix_ts", None)
-    prior_pin = getattr(state, "user_track_pin", None)
-    prior_pin_duration_seconds = (
-        prior_pin.get("duration_seconds") if isinstance(prior_pin, dict) else None
-    )
-    _apply_user_track_pin(state, rid, canonical_pos, matched)
-    _follow_pick_on_timeline(state)
-    new_pin = getattr(state, "user_track_pin", None)
-    pin_ttl_seconds = (
-        new_pin.get("duration_seconds") if isinstance(new_pin, dict) else None
-    )
-    return _PinStateResult(
-        canonical_pos=canonical_pos,
-        title=title,
-        duration=duration,
-        pin_ttl_seconds=pin_ttl_seconds,
-        prior_pos=prior_pos,
-        prior_pin_unix_ts=prior_pin_unix_ts,
-        prior_pin_duration_seconds=prior_pin_duration_seconds,
-    )
 
 
 def _validate_pin_lock(state, rid: int) -> web.Response | None:
@@ -307,15 +215,13 @@ async def pin_track(request: web.Request) -> web.Response:
     album-lock-flipped-mid-tap races). Position is case/whitespace
     tolerant.
 
-    Returns 200 with the canonical pinned payload
-    (release_id, track_position, title, duration_seconds,
-    pin_ttl_seconds). Returns 400 with machine-readable `reason`
+    Returns 200 with the canonical picked track
+    (release_id, track_position, title, duration_seconds). Returns 400 with machine-readable `reason`
     on bad input (no-album-locked, release-id-mismatch,
     position-not-in-tracklist, bad-request).
 
-    Side effects: sets `state.user_track_pin`, mutates
-    `state.last_vinyl` in place to reflect the tapped track,
-    publishes the canonical payload via the broadcaster.
+    Side effects: saves a correction, sets `state.pick`, shows the
+    tapped track in `state.last_vinyl` and publishes it.
 
     See `docs/features/tracklist-click-to-identify/`.
     """
@@ -339,27 +245,29 @@ async def pin_track(request: web.Request) -> web.Response:
     if match_err is not None:
         return match_err
 
-    locked = state.last_vinyl
-    ps = _apply_pin_state(state, locked, rid, matched, pos)
+    locked = dict(state.last_vinyl)
+    prior_pos = locked.get("track_position")
+    canonical_pos, title, duration = _apply_pin_to_locked(
+        locked, matched, pos, _now_iso(),
+    )
+    correction_id = await _save_correction(bcast, "pick", rid, canonical_pos)
+    prior_pick, tl = state.pick, state.side_timeline
+    ran_out_at = tl.started_at if tl is not None and tl.by_run_out else None
+    state.last_vinyl = locked
+    _set_pick(state, correction_id, rid, canonical_pos, duration)
     _schedule_pin_backfill(
-        state, rid, ps.canonical_pos, ps.duration,
-        prior_track_position=ps.prior_pos,
-        prior_pin_unix_ts=ps.prior_pin_unix_ts,
-        prior_pin_duration_seconds=ps.prior_pin_duration_seconds,
+        state, rid, canonical_pos, duration,
+        prior_track_position=prior_pos, prior_pick=prior_pick,
+        ran_out_at=ran_out_at,
     )
-    log.info(
-        "pin-track: release=%s pos=%s title=%r duration=%s "
-        "(pin set with remaining-time TTL)",
-        rid, ps.canonical_pos, ps.title, ps.duration,
-    )
+    log.info("pin-track: release=%s pos=%s title=%r", rid, canonical_pos, title)
     await bcast.publish(locked)
     _maybe_schedule_art_fetch(rid, locked)
 
     return web.json_response({
         "ok": True,
         "release_id": rid,
-        "track_position": ps.canonical_pos,
-        "title": ps.title,
-        "duration_seconds": ps.duration,
-        "pin_ttl_seconds": ps.pin_ttl_seconds,
+        "track_position": canonical_pos,
+        "title": title,
+        "duration_seconds": duration,
     })

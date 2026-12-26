@@ -19,15 +19,19 @@ from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import pytest
+
+pytestmark = pytest.mark.usefixtures("play_db")
+
 _PI_ROOT = Path(__file__).resolve().parents[1]
 if str(_PI_ROOT) not in sys.path:
     sys.path.insert(0, str(_PI_ROOT))
 
 from nowplaying import control  # noqa: E402
 from nowplaying.control._shared import (  # noqa: E402
-    _apply_user_track_pin,
     _is_fresh_side_first_track_for_pin,
     _no_other_track_seen,
+    _set_pick,
 )
 from nowplaying.orchestrator.state import State  # noqa: E402
 
@@ -50,15 +54,16 @@ def _mk_request(state, body):
     return req
 
 
-# ── unit: _apply_user_track_pin records the position ──────────────────
+# ── unit: _set_pick records the position ──────────────────
 
 
-def test_apply_user_track_pin_records_seen_track():
+def test_set_pick_records_seen_track():
     """Pinning A1 must add 'A1' to the session-seen set, just like a
     Shazam confirm would."""
     async def _run():
         state = State()
-        _apply_user_track_pin(state, 100, "A1", {"duration_seconds": 200})
+        state.last_vinyl = {"release_id": 100, "track_position": "A1"}
+        _set_pick(state, 7, 100, "A1", 200)
         return state
 
     state = asyncio.run(_run())
@@ -73,7 +78,8 @@ def test_second_track_not_first_track_after_identify():
         state = State()
         state.recent_audible_edges = [_audible_edge(int(time.time()) - 60)]
         # User identifies A1 (Shazam-quiet record).
-        _apply_user_track_pin(state, 100, "A1", {"duration_seconds": 200})
+        state.last_vinyl = {"release_id": 100, "track_position": "A1"}
+        _set_pick(state, 7, 100, "A1", 200)
         # Later the needle reaches A2; a pin is set there. By gate-check
         # time `_apply_pin_to_locked` has overwritten last_vinyl to A2.
         state.last_vinyl = {"release_id": 100, "track_position": "A2"}
@@ -91,7 +97,8 @@ def test_first_track_still_first_track_after_identify():
     async def _run():
         state = State()
         state.recent_audible_edges = [_audible_edge(int(time.time()) - 10)]
-        _apply_user_track_pin(state, 100, "A1", {"duration_seconds": 200})
+        state.last_vinyl = {"release_id": 100, "track_position": "A1"}
+        _set_pick(state, 7, 100, "A1", 200)
         state.last_vinyl = {"release_id": 100, "track_position": "A1"}
         return state
 

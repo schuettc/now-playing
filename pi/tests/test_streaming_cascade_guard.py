@@ -61,8 +61,7 @@ def _make_orch(sonos_source: str):
     o.state.predicted_position = None
     o.state.pending_guess = None
     o.state.track_started_at = None
-    o.state.user_track_pin = None
-    o.state.pin_different_track_streak = 0
+    o.state.pick = o.state.picked_track = None
     o.state.dismissed_guesses = {}
     o.state.pending_shazam_only = []
 
@@ -95,8 +94,6 @@ def test_shazam_match_suppressed_for_non_vinyl(source, should_publish):
         "release_id": 99999,
         "match_method": "shazam",
     }
-    # Patch _apply_pin_decision to be a no-op (not under test here).
-    o._apply_pin_decision = mock.MagicMock()
 
     with mock.patch("nowplaying.history.record_play", new=mock.AsyncMock()):
         _run(o._publish_shazam_match(
@@ -132,22 +129,15 @@ def test_needs_id_suppressed_for_non_vinyl(source, should_publish):
         o.bcast.publish.assert_not_called()
 
 
-def test_needs_id_does_not_clear_pin_for_non_vinyl():
-    """When suppressed (airplay), _publish_needs_id must NOT clear the user pin.
-    The Sonos state is authoritative; clearing the pin would lose user context.
-    """
-    o = _make_orch("airplay")
-    o.state.user_track_pin = {
-        "release_id": 99999,
-        "track_position": "A1",
-        "monotonic_ts": 999_999.0,
-        "duration_seconds": 200,
-    }
+def test_needs_id_leaves_a_pick_alone():
+    o = _make_orch("vinyl")
+    o.state.pick = pick = mock.MagicMock()
 
-    _run(o._publish_needs_id(audio_source_label="airplay", level_db=-20.0))
+    _run(o._publish_needs_id(audio_source_label="vinyl", level_db=-20.0))
 
-    # Pin must be unchanged — we returned early before the clear.
-    assert o.state.user_track_pin is not None
+    o.bcast.publish.assert_not_called()
+    assert o.state.pick is pick
+    assert o.state.last_vinyl is not None
 
 
 # ── _try_fingerprint_fallback ─────────────────────────────────────────────────

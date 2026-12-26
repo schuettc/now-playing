@@ -40,10 +40,8 @@ from nowplaying.orchestrator._prediction_advance import (
 )
 from nowplaying.orchestrator._publish_enrichment import _apply_clean_display_title
 from nowplaying.orchestrator.io_helpers import _read_bytes
-from nowplaying.orchestrator.pin import (
-    _fingerprint_anchor_ttl_expired,
-    _pin_ttl_expired,
-)
+from nowplaying.orchestrator.hold import _fingerprint_anchor_ttl_expired
+from nowplaying.orchestrator.pick import time_is_up
 from nowplaying.orchestrator.streaming_idle import (
     MIN_FINGERPRINT_HITS_ANCHORED,
     MIN_FINGERPRINT_HITS_BLIND,
@@ -218,13 +216,13 @@ class HeartbeatHandlersMixin:
         self, result: dict, audio_source_label: str,
         clip_path, level_db: float,
     ) -> None:
-        """Commit a confirmed Shazam recognition: apply pin decision,
-        transition state, and publish + record. Gated by the Shazam-only
+        """Commit a confirmed Shazam recognition: ask the pick, transition
+        state, and publish + record. Gated by the Shazam-only
         cross-heartbeat agreement check for results that don't resolve to
         a Discogs release.
 
         A Shazam hit does not promote a ref itself. Promotion happens in
-        ``_schedule_coverage_promotion``, driven by a pin, a fingerprint
+        ``_schedule_coverage_promotion``, driven by a pick, a fingerprint
         anchor, or (for the discovered MBID store) a recent Shazam
         confirmation.
         """
@@ -250,8 +248,14 @@ class HeartbeatHandlersMixin:
                 state.sonos_source,
             )
             return
+        heard = (rid, result.get("track_position"), result.get("title"))
+        if await self._pick_keeps_screen(
+            audio_source_label, *heard, _clip_time(clip_path),
+        ):
+            return
+        self._forget_song_start_if_another(*heard)
         # Only reset streak / prediction state once we're committed to
-        # publishing — i.e. after both gates above have passed.
+        # publishing — i.e. after the gates above have passed.
         # Any confirmed match resets the unmatched streak.
         state.unmatched_streak = 0
         # Shazam confirmed a track — any active prediction is silently
@@ -262,34 +266,30 @@ class HeartbeatHandlersMixin:
         state.pending_guess = None
         payload = to_now_playing_vinyl(result)
         payload["source"] = audio_source_label
-        self._apply_pin_decision(payload, rid, result)
+        self._as_picked_records_track(payload, result.get("title"))
         state.last_vinyl = payload
         state.last_vinyl_confidence_set_at = asyncio.get_running_loop().time()
         pos = payload.get("track_position")
         if pos:
             state.tracks_seen_since_audible_edge.add(pos)
-        # Wall-clock stamp for the predicted-transition pin-backfill path;
+        # Wall-clock stamp for learning from the clips before a later pick;
         # stamped only here so it represents the *last Shazam-confirmed*
         # boundary, never a predicted-advance or fingerprint refresh.
         state.last_shazam_match_unix_ts = int(time.time())
         state.last_shazam_match_offset_s = result.get("track_position_s")
         state.last_shazam_match_position = pos
         # Why: clearing the first-miss boundary here resets the gap so the
-        # NEXT track's first miss restamps. See
-        # docs/features/pin-position-ignores-predicted-advance-latency/.
+        # NEXT track's first miss restamps.
         state.last_unmatched_after_match_unix_ts = None
         if state.idle_task is not None and not state.idle_task.done():
             state.idle_task.cancel()
             state.idle_task = None
         if rid is not None:
             state.pending_shazam_only.clear()
-        # Shazam's offset says when this track started; a pin-honoured
-        # payload is the pinned track, not the one the offset belongs to.
-        offset_s = (
-            result.get("track_position_s")
-            if payload.get("match_method") == "shazam" else None
-        )
-        await self.bcast.publish(self._anchor_match(payload, offset_s, clip_path))
+        # Shazam's offset says when this track started.
+        await self.bcast.publish(self._anchor_match(
+            payload, result.get("track_position_s"), clip_path,
+        ))
         await _oc.history.record_play(payload)
 
     def _anchor_match(
@@ -304,8 +304,8 @@ class HeartbeatHandlersMixin:
         (Shazam's offset, or a fingerprint ref's position): the track then
         started that long before the clip was taken, and that is the start
         the match supplies. With no offset the match supplies none: a start
-        the payload inherited (a fingerprint payload copies the lock, a
-        pin-honoured one the pinned track) is dropped, a new track gets the
+        the payload inherited (a fingerprint payload copies the lock) is
+        dropped, a new track gets the
         match method's lead, and a match on the track the timeline already
         holds is shown with the timeline's start.
         """
@@ -413,7 +413,7 @@ class HeartbeatHandlersMixin:
         or ``release_mbid``):
             Scoped scan against the locked release only. On confidence-gated
             hit: build payload from locked album metadata. On miss or hit:
-            run coverage-driven pin-promotion side effects
+            run coverage-driven promotion side effects
             (``_schedule_coverage_promotion``). On miss: also run
             track-guess side effects.
 
@@ -458,7 +458,7 @@ class HeartbeatHandlersMixin:
         in the F3 confirmation scan.
 
         Even on rejection, we still want to offer the clip to the
-        coverage-driven promotion helper (if the user has an active track pin)
+        coverage-driven promotion helper (if a picked track holds)
         and stash a heuristic track-guess for the next publish to attach. The
         next publish (NEEDS_ID, predicted advance, or predicted re-publish —
         all route through _anchor_and_publish) attaches it to the payload. The
@@ -473,6 +473,7 @@ class HeartbeatHandlersMixin:
 
     async def _confirmation_position_change_publish(
         self, state, audio_source_label: str, top,
+        clip_path: Path | None = None,
     ) -> bool:
         """Handle a confirmed F3 hit where the new position differs from the
         anchor position — the user physically moved the needle.
@@ -490,6 +491,11 @@ class HeartbeatHandlersMixin:
                 state.sonos_source,
             )
             return True
+        if await self._pick_keeps_screen(
+            audio_source_label, top.release_id, top.track_position, None,
+            _clip_time(clip_path),
+        ):
+            return True
         # Clear the stale anchor so predicted-advance can't use it.
         state.fingerprint_anchor = None
         # Build a complete payload from the catalog (not from the stale
@@ -503,6 +509,9 @@ class HeartbeatHandlersMixin:
                 top.release_id, top.mbid, top.track_position,
             )
             return False
+        self._forget_song_start_if_another(
+            top.release_id, top.track_position, payload.get("title"),
+        )
         state.unmatched_streak = 0
         state.predicted_position = None
         state.pending_guess = None
@@ -522,6 +531,7 @@ class HeartbeatHandlersMixin:
 
     async def _confirmation_hit_publish(
         self, state, audio_source_label: str, top, wav_bytes, level_db: float,
+        clip_path: Path | None = None,
     ) -> bool:
         """Commit a confidence-gated F3 confirmation hit: update state, refresh
         anchor, run coverage promotion, and publish.
@@ -538,8 +548,19 @@ class HeartbeatHandlersMixin:
                 state.sonos_source,
             )
             return True
+        if await self._pick_keeps_screen(
+            audio_source_label, top.release_id, top.track_position, None,
+            _clip_time(clip_path),
+        ):
+            # The clip is the picked track's, whatever it sounded like.
+            if wav_bytes is not None:
+                await self._schedule_coverage_promotion(wav_bytes, level_db)
+            return True
         payload = _oc._build_fingerprint_payload(
             state.last_vinyl, top, audio_source_label,
+        )
+        self._forget_song_start_if_another(
+            payload.get("release_id"), top.track_position, payload.get("title"),
         )
         state.unmatched_streak = 0
         state.predicted_position = None
@@ -554,19 +575,20 @@ class HeartbeatHandlersMixin:
         # changed, preventing predicted-advance from firing during coverage
         # gaps later in the track.
         self._set_fingerprint_anchor(state, top, payload)
-        # ── Coverage-driven promotion on HIT ────────────────────────────
-        # Even when fingerprint hits, run the spatial coverage check — the
-        # existing ref that matched may be far from the current
-        # track_position_s, and adjacent positions still need coverage. This
-        # is the key Rule B change: promotion is coverage-driven, not
-        # outcome-driven.
-        if wav_bytes is not None:
-            await self._schedule_coverage_promotion(wav_bytes, level_db)
         await self.bcast.publish(self._anchor_match(payload, top.track_position_s))
         try:
             await _oc.history.record_play(payload)
         except Exception as e:  # noqa: BLE001
             log.warning("history.record_play (fingerprint) failed: %r", e)
+        # ── Coverage-driven promotion on HIT ────────────────────────────
+        # Even when fingerprint hits, run the spatial coverage check — the
+        # existing ref that matched may be far from the current
+        # track_position_s, and adjacent positions still need coverage:
+        # promotion is coverage-driven, not outcome-driven. After the
+        # publish, because it reads the database: a pick made meanwhile must
+        # not be covered by the match.
+        if wav_bytes is not None:
+            await self._schedule_coverage_promotion(wav_bytes, level_db)
         return True
 
     async def _try_confirmation_fingerprint(
@@ -578,8 +600,8 @@ class HeartbeatHandlersMixin:
         """F3 confirmation fingerprint scan — album lock is present.
 
         Scans only refs for ``locked_rid``. On miss OR hit: runs
-        coverage-driven pin-promotion (``_schedule_coverage_promotion``) so
-        that every heartbeat where a pin is active fills coverage gaps,
+        coverage-driven promotion (``_schedule_coverage_promotion``) so
+        that every heartbeat where a pick holds fills coverage gaps,
         not just misses. On miss: also runs track-guess side effects.
 
         ``level_db`` is passed to ``_schedule_coverage_promotion`` for the
@@ -648,14 +670,15 @@ class HeartbeatHandlersMixin:
                 anchor_pos, top.track_position,
             )
             return await self._confirmation_position_change_publish(
-                state, audio_source_label, top,
+                state, audio_source_label, top, clip_path,
             )
         return await self._confirmation_hit_publish(
-            state, audio_source_label, top, wav_bytes, level_db,
+            state, audio_source_label, top, wav_bytes, level_db, clip_path,
         )
 
     async def _blind_hit_publish(
         self, state, audio_source_label: str, top,
+        clip_path: Path | None = None,
     ) -> bool:
         """Commit a confidence-gated F4 blind hit: guard against Sonos-
         authoritative sources, build catalog payload, clear stale anchor,
@@ -673,6 +696,11 @@ class HeartbeatHandlersMixin:
                 state.sonos_source,
             )
             return True
+        if await self._pick_keeps_screen(
+            audio_source_label, top.release_id, top.track_position, None,
+            _clip_time(clip_path),
+        ):
+            return True
         payload = _build_blind_fingerprint_payload(top, audio_source_label)
         if payload is None:
             # Release not in the local catalog — treat as no match.
@@ -681,6 +709,9 @@ class HeartbeatHandlersMixin:
                 top.release_id, top.mbid,
             )
             return False
+        self._forget_song_start_if_another(
+            top.release_id, top.track_position, payload.get("title"),
+        )
         state.unmatched_streak = 0
         state.predicted_position = None
         state.pending_guess = None
@@ -710,13 +741,13 @@ class HeartbeatHandlersMixin:
                 state.fingerprint_anchor = None
         # ── Fingerprint anchor: block predicted-advance on strong hits ───
         # A blind match above the strong-confidence threshold is treated as
-        # ground truth equivalent to a user pin. Set (or refresh) the
+        # ground truth. Set (or refresh) the
         # fingerprint anchor so that _handle_unmatched_music_level won't
         # flip to predicted-advance during transient coverage-hole misses.
         # The anchor survives miss heartbeats; TTL = track duration handles
         # natural expiry. Weaker hits (MIN ≤ hits < threshold) publish
         # normally but do not set an anchor — they're sufficient to identify
-        # the track but not authoritative enough to pin predicted-advance.
+        # the track but not authoritative enough to hold predicted-advance.
         self._set_fingerprint_anchor(state, top, payload)
         await self.bcast.publish(self._anchor_match(payload, top.track_position_s))
         try:
@@ -770,7 +801,9 @@ class HeartbeatHandlersMixin:
             "fingerprint: blind matched release=%s mbid=%s pos=%s hits=%d",
             top.release_id, top.mbid, top.track_position, top.hits,
         )
-        return await self._blind_hit_publish(state, audio_source_label, top)
+        return await self._blind_hit_publish(
+            state, audio_source_label, top, clip_path,
+        )
 
     def _set_fingerprint_anchor(self, state, top, payload: dict) -> None:
         """Set (or refresh) the fingerprint anchor when a hit clears the
@@ -822,7 +855,7 @@ class HeartbeatHandlersMixin:
     def _resolve_mbid_seed(self) -> dict | None:
         """Seed drive for the discovered fingerprint store.
 
-        Mirrors the user pin's role on the Discogs path: it lets the MBID
+        Mirrors a pick's role on the Discogs path: it lets the MBID
         cascade write its first ref from a Shazam confirmation instead of
         waiting for an anchor that can never form without an existing ref.
         Returns the drive fields, or None when the current state can't be
@@ -840,7 +873,7 @@ class HeartbeatHandlersMixin:
         if not isinstance(lv, dict):
             return None
         if lv.get("release_id") is not None:
-            return None  # Discogs release — owned by the pin/anchor path
+            return None  # Discogs release — owned by the pick/anchor path
         mbid = lv.get("release_mbid")
         track_position = lv.get("track_position")
         if not mbid or not track_position:
@@ -865,11 +898,11 @@ class HeartbeatHandlersMixin:
             "elapsed": elapsed,
         }
 
-    async def _schedule_coverage_promotion(  # skylos: ignore SKY-Q301 SKY-C304 — Why: CC 12 / 94 lines come from two independent drive paths (pin vs anchor) each with early-return guards; splitting to sub-helpers would require threading 6+ local variables through call boundaries with no net clarity gain
+    async def _schedule_coverage_promotion(  # skylos: ignore SKY-Q301 SKY-C304 — Why: CC 12 / 94 lines come from two independent drive paths (pick vs anchor) each with early-return guards; splitting to sub-helpers would require threading 6+ local variables through call boundaries with no net clarity gain
         self, wav_bytes: bytes, level_db: float,
     ) -> None:
         """Coverage-driven promotion — fires on every heartbeat where
-        a pin, a fingerprint anchor or (discovered releases only) a recent
+        a pick, a fingerprint anchor or (discovered releases only) a recent
         Shazam confirmation says which track is playing AND audio is above
         the silence floor, regardless of whether the fingerprint scan hit
         or missed.
@@ -878,12 +911,12 @@ class HeartbeatHandlersMixin:
         ``track_position_s``. Only schedules ``maybe_promote`` when a
         coverage gap is found.
 
-        Pin path: ``track_position_s`` is elapsed monotonic time since
-        the pin was set (user mental model: "start fingerprinting from
-        here"). Anchor path (fallback when no pin): ``track_position_s``
+        Pick path: ``track_position_s`` is the time since the picked song
+        started, and the ref carries the pick's id. Anchor path (no picked
+        track): ``track_position_s``
         is the last matched ref's position_s plus monotonic elapsed
         since the anchor refresh — no wall-clock dependency. Seed path
-        (no pin, no usable anchor): see ``_resolve_mbid_seed``.
+        (no pick, no usable anchor): see ``_resolve_mbid_seed``.
 
         A discovered release (MBID, no release_id) goes through the same
         coverage check and ``maybe_promote`` gates as a Discogs one,
@@ -899,29 +932,25 @@ class HeartbeatHandlersMixin:
             # Silence floor gate: no garbage refs from between-track gaps.
             return
         now_mono = asyncio.get_running_loop().time()
-        pin = self.state.user_track_pin
-        # Resolve drive: pin takes precedence over anchor when both
-        # are present (preserves PR #183 behaviour exactly).
+        pick = self.state.picked_track
+        # A picked track takes precedence over the anchor.
         drive: str
+        learned_from: dict = {}
         release_id: int | None
         mbid: str | None = None
         track_position: str | None
         duration_s: float | None
         elapsed: float
-        if pin is not None:
-            if _pin_ttl_expired(pin, now_mono):
+        if pick is not None:
+            now = datetime.now(timezone.utc)
+            if time_is_up(pick, now):
                 return
-            release_id = pin["release_id"]
-            track_position = pin["track_position"]
-            duration_s = pin.get("duration_seconds")
-            # Pin's initial_track_position_s anchors the position math to
-            # where the audio actually was at pin time (estimated from
-            # the most recent audible-edge or fingerprint anchor). Without
-            # this, every pin started at track_position_s=0 and tagged refs
-            # at wrong positions when the user clicked mid-track.
-            initial_pos = float(pin.get("initial_track_position_s") or 0.0)
-            elapsed = initial_pos + (now_mono - pin["monotonic_ts"])
-            drive = "pin"
+            release_id = pick.release_id
+            track_position = pick.track_position
+            duration_s = pick.duration_s
+            elapsed = (now - pick.started_at).total_seconds()
+            learned_from = {"correction_id": pick.correction_id}
+            drive = "pick"
         else:
             anchor = self.state.fingerprint_anchor
             # An anchor is usable only if live AND carrying a matched ref
@@ -942,7 +971,7 @@ class HeartbeatHandlersMixin:
                 drive = "anchor"
             else:
                 # Seed drive: bootstrap the discovered fingerprint store from
-                # a recent Shazam confirmation, the way the user pin seeds the
+                # a recent Shazam confirmation, the way a pick seeds the
                 # Discogs store. Without it the MBID cascade is a closed loop
                 # (an MBID anchor needs a discovered ref, which needs an MBID
                 # anchor), so it never gathers a first ref. See
@@ -989,6 +1018,7 @@ class HeartbeatHandlersMixin:
                 wav_bytes=wav_bytes,
                 duration_s=duration_s,
                 **store_key,
+                **learned_from,
             ),
         )
 

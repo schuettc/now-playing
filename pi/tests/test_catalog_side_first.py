@@ -185,3 +185,32 @@ def test_first_position_per_side_skips_null_side():
         with patch.object(catalog, "open_ro", return_value=con):
             firsts = catalog.first_position_per_side(777)
     assert firsts == {"A": "A1"}
+
+
+# ---- get_release -----------------------------------------------------
+
+
+def test_a_release_lists_its_tracks_in_playing_order(tmp_path):
+    """The order Discogs lists them (insertion order), where 2 comes before
+    10; by position as text it is 1, 10, 11, 2."""
+    db = tmp_path / "discogs.sqlite"
+    order = ["1", "2", "9", "10", "11", "A1", "B1", "A2"]
+    with sqlite3.connect(db) as con:
+        con.executescript("""
+            CREATE TABLE releases (
+                id INTEGER PRIMARY KEY, artist TEXT, title TEXT, year INTEGER, catno TEXT
+            );
+            CREATE TABLE tracks (
+                release_id INTEGER, position TEXT, side TEXT, title TEXT,
+                duration_seconds INTEGER, clean_title TEXT,
+                is_suite_parent INTEGER NOT NULL DEFAULT 0
+            );
+        """)
+        con.execute("INSERT INTO releases (id, artist, title) VALUES (1, 'A', 'T')")
+        con.executemany(
+            "INSERT INTO tracks (release_id, position, title) VALUES (1, ?, 'x')",
+            [(p,) for p in order],
+        )
+    with patch.object(catalog, "DB_PATH", db):
+        rel = catalog.get_release(1)
+    assert [t["position"] for t in rel["tracks"]] == order

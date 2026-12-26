@@ -1,16 +1,15 @@
 """POST /control/select-release — user picks an alternate release from the kiosk."""
 from __future__ import annotations
 
-import asyncio
-
 from aiohttp import web
 
 from nowplaying.discogs import catalog as discogs_catalog
 from nowplaying.vinyl.runtime import to_now_playing_vinyl
 
 from nowplaying.control._shared import (
-    _follow_pick_on_timeline,
     _now_iso,
+    _save_correction,
+    _set_pick,
     _tracklist_from_release,
     log,
 )
@@ -57,18 +56,15 @@ def _build_select_payload(
     return to_now_playing_vinyl(synthetic)
 
 
-def _apply_select_state(state, payload: dict, new_rid: int) -> None:
-    """Apply user-selected payload to state and clear any pin/prediction."""
+def _apply_select_state(
+    state, payload: dict, new_rid: int, correction_id: int,
+) -> None:
+    """Show the user-selected record and make it the pick: the record holds,
+    and its tracks are followed as usual."""
     if state.sonos_source in ("vinyl", "airplay"):
         payload["source"] = state.sonos_source
     state.last_vinyl = payload
-    state.last_vinyl_confidence_set_at = asyncio.get_running_loop().time()
-    state.predicted_position = None
-    if state.user_track_pin is not None:
-        log.info("pin released: reason=select_release new_rid=%s", new_rid)
-    state.user_track_pin = None
-    state.pin_different_track_streak = 0
-    _follow_pick_on_timeline(state)
+    _set_pick(state, correction_id, new_rid, None, None)
 
 
 async def select_release(request: web.Request) -> web.Response:
@@ -93,7 +89,8 @@ async def select_release(request: web.Request) -> web.Response:
     prev = state.last_vinyl or {}
     matched_position, matched_title = _resolve_select_track(rel, prev, body)
     payload = _build_select_payload(rel, new_rid, matched_position, matched_title)
-    _apply_select_state(state, payload, new_rid)
+    correction_id = await _save_correction(bcast, "record", new_rid, None)
+    _apply_select_state(state, payload, new_rid, correction_id)
 
     log.info(
         "select_release: rid=%s album=%r pos=%s (was rid=%s)",

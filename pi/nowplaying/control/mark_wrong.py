@@ -28,16 +28,12 @@ async def mark_wrong(request: web.Request) -> web.Response:
     state.last_vinyl = None
     state.last_vinyl_confidence_set_at = None
     state.last_shazam_match_unix_ts = None
-    state.last_pin_unix_ts = None
     state.last_unmatched_after_match_unix_ts = None
     # User says the album is wrong → any in-flight prediction is based
     # on the wrong release; clear it so the next heartbeat starts clean.
     state.predicted_position = None
     state.side_timeline = None
-    if state.user_track_pin is not None:
-        log.info("pin released: reason=mark_wrong")
-    state.user_track_pin = None
-    state.pin_different_track_streak = 0
+    state.end_pick("changed")
     await bcast.publish({
         "ts": _now_iso(),
         "state": "PLAYING",

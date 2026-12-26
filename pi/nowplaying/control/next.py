@@ -1,20 +1,20 @@
 """POST /control/next-track — advance to next track on the same side."""
 from __future__ import annotations
 
-import asyncio
+from datetime import datetime, timezone
 
 from aiohttp import web
 
 from nowplaying.discogs import catalog as discogs_catalog
 
 from nowplaying.control._shared import (
-    _follow_pick_on_timeline,
     _maybe_schedule_art_fetch,
     _now_iso,
+    _save_correction,
+    _set_pick,
     _tracklist_from_release,
     log,
 )
-from nowplaying.orchestrator.pin import compute_pin_duration
 
 
 def _find_position_index(tracklist: list[dict], position: str) -> int | None:
@@ -112,9 +112,13 @@ async def next_track(request: web.Request) -> web.Response:
     next_title = nxt.get("title")
     now_iso = _now_iso()
 
+    correction_id = await _save_correction(bcast, "pick", rid, next_pos)
     _advance_last_vinyl(state, nxt, now_iso, next_pos, next_title)
-    _advance_pin_if_active(state, rid, nxt, next_pos)
-    _follow_pick_on_timeline(state)
+    # The user has said the track starts now.
+    _set_pick(
+        state, correction_id, rid, next_pos, nxt.get("duration_seconds"),
+        started_at=datetime.now(timezone.utc),
+    )
 
     log.info(
         "control: next-track advance from %s to %s on release=%s",
@@ -137,7 +141,7 @@ def _advance_last_vinyl(
     """Mutate state.last_vinyl in place to reflect the advanced track."""
     state.last_vinyl["track_position"] = next_pos
     state.last_vinyl["title"] = next_title
-    state.last_vinyl["track_started_at"] = now_iso
+    state.last_vinyl["ts"] = now_iso
     state.last_vinyl["match_method"] = "user-identified"
     next_duration = nxt.get("duration_seconds")
     if next_duration is not None:
@@ -150,30 +154,4 @@ def _advance_last_vinyl(
     next_side = nxt.get("side")
     if next_side:
         state.last_vinyl["side"] = next_side
-    state.track_started_at = now_iso
-    # The pick is the track on screen now; a prediction made before it must
-    # not be re-published over it.
-    state.predicted_position = None
     state.pending_shazam_only.clear()
-
-
-def _advance_pin_if_active(state, rid: int, nxt: dict, next_pos: str | None) -> None:
-    """If the user pin targets this release, advance it to next_pos.
-
-    The advanced pin is for a track that is just starting (next_track fires
-    when the side-flip happens, so elapsed ≈ 0).  Pass ``track_started_at_iso=None``
-    so ``compute_pin_duration`` returns the full track duration (fresh-start path).
-    """
-    if state.user_track_pin is None or state.user_track_pin.get("release_id") != rid:
-        return
-    state.user_track_pin = {
-        "release_id": rid,
-        "track_position": next_pos,
-        "monotonic_ts": asyncio.get_running_loop().time(),
-        "duration_seconds": compute_pin_duration(
-            nxt.get("duration_seconds"),
-            track_started_at_iso=None,  # fresh track start → full duration
-        ),
-    }
-    state.pin_different_track_streak = 0
-    log.info("pin advanced: release=%s pos=%s (via next_track)", rid, next_pos)

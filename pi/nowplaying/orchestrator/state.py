@@ -3,11 +3,31 @@ from __future__ import annotations
 
 import asyncio
 import collections
+import logging
+from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from nowplaying.orchestrator.pick import Pick
     from nowplaying.orchestrator.side_timeline import SideTimeline
+
+log = logging.getLogger("nowplaying.main")
+
+
+@dataclass
+class Aside:
+    """A pick and what was on screen with it, kept while another source
+    plays, in case the turntable is back soon."""
+    left_at: datetime
+    pick: "Pick"
+    last_vinyl: dict | None
+    predicted_position: dict | None
+    side_timeline: "SideTimeline | None"
+    song_began_at: datetime | None
+    track_started_at: str | None
+    last_published_identity: tuple
+    tracks_seen_since_audible_edge: set[str]
 
 
 class State:  # skylos: ignore SKY-Q501 — State is intentionally the orchestrator's single state container. Splitting it would just scatter mutations across multiple objects passed through every method signature, which is the opposite of the design (one canonical state, mutated in one place per concern). Same rationale as the Orchestrator class's SKY-Q501 suppress.
@@ -18,18 +38,19 @@ class State:  # skylos: ignore SKY-Q501 — State is intentionally the orchestra
         self._init_idle()
         self._init_vinyl()
         self._init_recognition()
-        self._init_pin()
+        self._init_pick()
         self._init_fingerprint()
         self._init_guess()
         self._init_llm_context()
 
     def reset_vinyl_session(self) -> None:
-        """Forget everything recognised, pinned or predicted about what is
-        playing: the lock, its stamps, the pin and anchor, the prediction
+        """Forget everything recognised, picked or predicted about what is
+        playing: the lock, its stamps, the pick and anchor, the prediction
         and the rolling recognition context. The one place that ends a
         session, so a source change or an idle cannot leave part of it
         behind for the next source. Leaves the Sonos transport fields, the
-        idle task and the sticky-idle fields to their own handlers.
+        idle task and the sticky-idle fields to their own handlers, and what
+        was set aside for a return to the turntable where it is.
         """
         self.last_vinyl = None
         self.last_vinyl_confidence_set_at = None
@@ -37,16 +58,16 @@ class State:  # skylos: ignore SKY-Q501 — State is intentionally the orchestra
         self.last_shazam_match_offset_s = None
         self.last_shazam_match_position = None
         self.last_unmatched_after_match_unix_ts = None
-        self.last_pin_unix_ts = None
         self.pending_shazam_only.clear()
         self.unmatched_streak = 0
-        self.user_track_pin = None
-        self.pin_different_track_streak = 0
+        self.end_pick("source")
+        self.song_began_at = None
         self.fingerprint_anchor = None
         self.recent_fp_hits.clear()
         self.predicted_position = None
         self.side_timeline = None
         self.quiet_began_at = None
+        self.quiet_reported = False
         self.offcollection_ignored = None
         self.pending_guess = None
         self.dismissed_guesses.clear()
@@ -55,6 +76,68 @@ class State:  # skylos: ignore SKY-Q501 — State is intentionally the orchestra
         self.audible_up_at_mono = None
         self.tracks_seen_since_audible_edge.clear()
         self.recent_heartbeat_levels.clear()
+
+    @property
+    def picked_track(self) -> "Pick | None":
+        """The pick when it names a track. That track stays on screen: no
+        prediction, guess or needs-id replaces it. A pick of only a record
+        leaves its tracks to be followed as usual."""
+        if self.pick is not None and self.pick.track_position is not None:
+            return self.pick
+        return None
+
+    def end_pick(self, reason: str) -> None:
+        """Let go of the pick. The anchor goes with it: it was set before
+        the pick, on whatever the Pi heard then."""
+        if self.pick is None:
+            return
+        log.info(
+            "pick ended: reason=%s correction=%s release=%s pos=%s",
+            reason, self.pick.correction_id, self.pick.release_id,
+            self.pick.track_position,
+        )
+        self.pick = None
+        self.fingerprint_anchor = None
+
+    def set_pick_aside(self, now: datetime) -> None:
+        """Another source is taking over: keep the pick and its screen for
+        ``bring_pick_back``."""
+        log.info(
+            "pick set aside: correction=%s pos=%s",
+            self.pick.correction_id, self.pick.track_position,
+        )
+        self.aside = Aside(
+            left_at=now, pick=self.pick, last_vinyl=self.last_vinyl,
+            predicted_position=self.predicted_position,
+            side_timeline=self.side_timeline, song_began_at=self.song_began_at,
+            track_started_at=self.track_started_at,
+            last_published_identity=self.last_published_identity,
+            tracks_seen_since_audible_edge=set(self.tracks_seen_since_audible_edge),
+        )
+        self.pick = None
+
+    def bring_pick_back(self, *, holds: bool, now_mono: float) -> None:
+        """The turntable is back: put the pick and its screen where they
+        were when it ``holds``, else let it go."""
+        aside, self.aside = self.aside, None
+        if aside is None:
+            return
+        self.pick = aside.pick
+        if not holds:
+            self.end_pick("source")
+            return
+        self.last_vinyl = aside.last_vinyl
+        self.last_vinyl_confidence_set_at = now_mono
+        self.predicted_position = aside.predicted_position
+        self.side_timeline = aside.side_timeline
+        self.song_began_at = aside.song_began_at
+        self.track_started_at = aside.track_started_at
+        self.last_published_identity = aside.last_published_identity
+        self.tracks_seen_since_audible_edge = aside.tracks_seen_since_audible_edge
+        log.info(
+            "pick back: correction=%s pos=%s",
+            self.pick.correction_id, self.pick.track_position,
+        )
 
     def _init_sonos(self) -> None:
         self.sonos_source: str = "unknown"
@@ -105,13 +188,12 @@ class State:  # skylos: ignore SKY-Q501 — State is intentionally the orchestra
         # Unix wall-clock timestamp of the most recent Shazam-confirmed
         # match against the currently-locked release. Stamped ONLY by
         # `_publish_shazam_match` (NOT by predicted-advance refreshes,
-        # NOT by fingerprint hits) so it represents a reliable
-        # track-boundary signal. Used by `_schedule_pin_backfill`'s
+        # NOT by fingerprint hits, NOT by a match a pick held against) so
+        # it represents a reliable track-boundary signal. Used by `_schedule_pin_backfill`'s
         # predicted-transition path to backfill the unmatched clips
-        # between the last Shazam-confirmed track and a mid-side pin.
+        # between the last Shazam-confirmed track and a mid-side pick.
         # Cleared alongside `last_vinyl_confidence_set_at` on
         # source-flip / album-lock-change / idle.
-        # See docs/features/pin-backfill-from-predicted-transition/.
         self.last_shazam_match_unix_ts: int | None = None
         # Seconds into the track at which that Shazam match aligned, or
         # None when Shazam gave no offset. Stamped with
@@ -126,44 +208,29 @@ class State:  # skylos: ignore SKY-Q501 — State is intentionally the orchestra
         # unmatched after the most recent Shazam-confirmed match. Marks
         # the boundary where the prior track stopped being recognized —
         # i.e. real new-track-start is within a few seconds of this ts.
-        # Consumed by the pin endpoint to backdate initial_track_position_s
-        # and track_started_at when a pin lands after predicted-advance
+        # Read by a pick as when its song started, when it lands after
+        # predicted-advance and nothing better says so
         # (which fires only after NEEDS_ID_STREAK * HEARTBEAT_INTERVAL_S
         # ~= 30s of misses). Cleared alongside last_shazam_match_unix_ts.
-        # See docs/features/pin-position-ignores-predicted-advance-latency/.
         self.last_unmatched_after_match_unix_ts: int | None = None
 
-    def _init_pin(self) -> None:
-        # Narrow per-track pin written by control.identify_clip. Honored
-        # at the top of on_heartbeat's confirm path so the user's
-        # Wrong-Track pick survives transient Shazam mis-IDs on
-        # sample-heavy albums. Released on strong signals only — see
-        # docs/features/manual-override-track-pin/. Shape:
-        #   {release_id: int, track_position: str,
-        #    monotonic_ts: float, duration_seconds: int | None}
-        self.user_track_pin: dict | None = None
-        # Count of consecutive Shazam hits within the pinned release on
-        # a position other than the pin's. Resets on confirmed-pin hits
-        # or when the pin is set/released.
-        self.pin_different_track_streak: int = 0
-        # Unix wall-clock timestamp of the most recent user pin landed
-        # via `_apply_user_track_pin`. Combined with
-        # `last_shazam_match_unix_ts` (whichever is more recent) by
-        # `_schedule_pin_backfill`'s predicted-transition path to bound
-        # the backfill window. Without this, chained pins on the same
-        # album lock anchor to the stale Shazam-confirm timestamp and
-        # the backfill window spans every intervening track's audio.
-        # Cleared alongside `last_shazam_match_unix_ts` on
-        # source-flip / album-lock-change / idle.
-        # See docs/features/backfill-boundary-uses-stale-shazam-ts/.
-        self.last_pin_unix_ts: int | None = None
+    def _init_pick(self) -> None:
+        # What the user said is playing, until it ends (see
+        # orchestrator/pick.py for how). Set by the control endpoints.
+        self.pick: "Pick | None" = None
+        # The last pick and its screen while another source plays.
+        self.aside: Aside | None = None
+        # When the song playing now began, when a gap or the first sound of
+        # a side told us; None when nothing did. Cleared when the timeline
+        # moves on without a gap or a match names another track: the song it
+        # marks is then over.
+        self.song_began_at: datetime | None = None
 
     def _init_fingerprint(self) -> None:
         # Set when a blind (F4) fingerprint match exceeds the strong-confidence
         # threshold (MIN_FINGERPRINT_HITS * STRONG_FINGERPRINT_ANCHOR_MULTIPLIER).
         # While active and TTL not expired, _handle_unmatched_music_level
-        # suppresses predicted-advance exactly as user_track_pin does.
-        # Shape mirrors user_track_pin:
+        # suppresses predicted-advance. Shape:
         #   {release_id: int, track_position: str,
         #    monotonic_ts: float, hits: int, duration_seconds: int | None}
         # See docs/features/blind-anchor-respects-predicted-advance/.
@@ -192,6 +259,10 @@ class State:  # skylos: ignore SKY-Q501 — State is intentionally the orchestra
         # When the quiet now in progress began (the `silent` edge minus its
         # five-second delay), or None when sound is playing.
         self.quiet_began_at: datetime | None = None
+        # True from a `silent` edge until sound is back. Unlike
+        # quiet_began_at it outlasts the idle timer, so the first sound after
+        # a long quiet is still known to follow one.
+        self.quiet_reported: bool = False
         # Normalised (artist, title) of the last match outside the
         # collection that was ignored mid-side, so it is logged once.
         self.offcollection_ignored: tuple[str, str] | None = None
@@ -235,7 +306,7 @@ class State:  # skylos: ignore SKY-Q501 — State is intentionally the orchestra
         # Track positions recognized (Shazam-confirmed or predicted-advanced)
         # since the last audible-edge fired. The fresh-side-first-track gate
         # consults this to detect when audio context already contains audio
-        # from a DIFFERENT track than the pin — in which case the wide
+        # from a DIFFERENT track than the pick — in which case the wide
         # needle-drop boundary would sweep in prior-track audio and mis-label
         # it. Reset to set() on audible-edge (needle drop) and cleared on
         # source-flip / idle. See

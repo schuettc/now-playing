@@ -1,8 +1,9 @@
-"""Shazam-only gate, pin application, and idle timer.
+"""Shazam-only gate, what a pick does with a match, and idle timer.
 
 Contains: _shazam_only_gate_passes, _following_owned_side,
 _record_pending_shazam_agreement,
-_shazam_level_gate, _apply_pin_decision, _idle_after_delay.
+_shazam_level_gate, _picked_record_tracks, _pick_keeps_screen,
+_as_picked_records_track, _forget_song_start_if_another, _idle_after_delay.
 """
 from __future__ import annotations
 
@@ -15,10 +16,9 @@ from typing import TYPE_CHECKING
 import recognize_proto
 
 from nowplaying.orchestrator._first_miss import clear_first_miss_after_match
-from nowplaying.orchestrator.pin import (
-    PIN_DIFFERENT_TRACK_RELEASE_STREAK,
-    _evaluate_user_pin,
-)
+from nowplaying import history
+from nowplaying.discogs.catalog import _normalize
+from nowplaying.orchestrator import pick as pick_rules
 from nowplaying.orchestrator.streaming_idle import (
     MUSIC_DB,
     _is_music_level,
@@ -31,7 +31,7 @@ log = logging.getLogger("nowplaying.main")
 
 
 class _ShazamGateMixin:
-    """Shazam-only gate, pin application, idle.  Mixed into PredictionMixin."""
+    """Shazam-only gate, picks against matches, idle.  Mixed into PredictionMixin."""
 
     def _shazam_only_gate_passes(
         self, level_db: float, clip_path: Path, result: dict,
@@ -146,57 +146,109 @@ class _ShazamGateMixin:
             return False
         return True
 
-    def _apply_pin_decision(
-        self, payload: dict, rid: int | None, result: dict,
-    ) -> None:
-        """Evaluate the user-track pin against this recognition and mutate
-        `payload` in place: clear the pin, honor it (overwrite payload fields
-        from the pinned state.last_vinyl), or leave it alone.
+    def _picked_record_tracks(self) -> list[dict]:
+        """The picked record's tracks in playing order: the catalog's, or
+        the ones on screen when it isn't there."""
+        lv = self.state.last_vinyl or {}
+        return self._load_locked_tracks(self.state) or lv.get("tracklist") or []
+
+    async def _pick_keeps_screen(
+        self, audio_source_label: str, release_id: int | None,
+        position: str | None, title: str | None, heard_at: datetime,
+    ) -> bool:
+        """Ask the pick about a match that is about to be published. Every
+        place that publishes one asks first.
+
+        True: the pick holds. The picked track has been published again and
+        nothing else has moved, so the caller stops. False: there is no pick,
+        the match has just ended it, or only a record was picked and this is
+        a track of it. The caller publishes the match.
         """
         state = self.state
-        pin_now_mono = asyncio.get_running_loop().time()
-        action, new_streak, reason = _evaluate_user_pin(
-            state.user_track_pin,
-            state.pin_different_track_streak,
-            rid,
-            result.get("track_position"),
-            pin_now_mono,
-        )
-        state.pin_different_track_streak = new_streak
-        if action == "clear":
-            cleared = state.user_track_pin
-            state.user_track_pin = None
-            state.fingerprint_anchor = None
-            log.info(
-                "pin released: reason=%s pinned=%s shazam_rid=%s shazam_pos=%s",
-                reason,
-                (cleared or {}).get("track_position"),
-                rid, result.get("track_position"),
-            )
-            return
-        if action != "honor" or state.last_vinyl is None:
-            return
-        pinned = state.last_vinyl
-        for fld in (
-            "release_id", "track_position", "title", "side",
-            "artist", "album", "year", "label", "catno",
-            "duration_seconds", "tracklist", "track_started_at",
-            "art_url",
-        ):
-            if fld in pinned and pinned.get(fld) is not None:
-                payload[fld] = pinned[fld]
-        payload["match_method"] = "user-identified"
-        payload["match_confidence"] = "user"
-        payload.pop("alternate_releases", None)
+        pick = state.pick
+        if pick is None or not self._pick_still_holds():
+            return False
+        tracks = self._picked_record_tracks()
+        if pick_rules.on_match(pick, tracks, release_id, position, title, heard_at):
+            state.end_pick(pick_rules.end_reason(pick, tracks))
+            return False
+        if pick.track_position is None:
+            on, at = pick_rules.on_record(pick, tracks, release_id, position, title)
+            if on == pick.release_id and at:
+                return False
         log.info(
-            "pin honored: kept=%r shazam-said=%r reason=%s pos=%s shazam_pos=%s streak=%d/%d",
-            pinned.get("title"),
-            result.get("title"),
-            reason,
-            pinned.get("track_position"),
-            result.get("track_position"),
-            new_streak, PIN_DIFFERENT_TRACK_RELEASE_STREAK,
+            "pick held: kept=%s heard release=%s pos=%s title=%r run=%d",
+            pick.track_position, release_id, position, title, pick.run,
         )
+        # The match says music is playing, and nothing else.
+        state.unmatched_streak = 0
+        state.pending_guess = None
+        state.last_vinyl_confidence_set_at = asyncio.get_running_loop().time()
+        if state.idle_task is not None and not state.idle_task.done():
+            state.idle_task.cancel()
+            state.idle_task = None
+        payload = self._current_prediction_payload(state, audio_source_label)
+        if payload is None:
+            payload = {
+                **(state.last_vinyl or {}), "ts": recognize_proto.now_iso(),
+                "state": "PLAYING", "source": audio_source_label,
+            }
+        await self.bcast.publish(self._anchor_and_publish(payload))
+        try:
+            await history.record_play(payload)
+        except Exception as e:  # noqa: BLE001 — a failed history write must not stop recognition
+            log.warning("history.record_play (pick held) failed: %r", e)
+        return True
+
+    def _as_picked_records_track(self, payload: dict, title: str | None) -> None:
+        """While only a record is picked, show a match named on another
+        pressing as that track of the picked record. Changes ``payload``."""
+        pick, lv = self.state.pick, self.state.last_vinyl
+        if pick is None or lv is None or payload.get("release_id") == pick.release_id:
+            return
+        tracks = self._picked_record_tracks()
+        _, at = pick_rules.on_record(
+            pick, tracks, payload.get("release_id"), payload.get("track_position"),
+            title,
+        )
+        row = next(
+            (t for t in tracks if (t.get("position") or t.get("track_position")) == at),
+            None,
+        )
+        if row is None:
+            return
+        for fld in (
+            "release_id", "artist", "album", "year", "label", "catno",
+            "art_url", "tracklist",
+        ):
+            payload[fld] = lv.get(fld)
+        payload.pop("release_mbid", None)
+        payload["track_position"] = at
+        payload["side"] = row.get("side") or (at or "")[:1]
+        payload["title"] = row.get("title")
+        payload["duration_seconds"] = row.get("duration_seconds")
+
+    def _forget_song_start_if_another(
+        self, release_id: int | None, position: str | None, title: str | None,
+    ) -> None:
+        """Before a match is published: when it names another track than the
+        one on screen, the song that ``song_began_at`` marks is over. The
+        first match after sound came back only names the song that began."""
+        state, lv = self.state, self.state.last_vinyl
+        if lv is None:
+            return
+        shown_at = (state.predicted_position or lv).get("track_position")
+        if (lv.get("release_id"), shown_at) == (release_id, position):
+            return
+        shown_title = lv.get("title") if state.predicted_position is None else next(
+            (
+                t.get("title") for t in lv.get("tracklist") or []
+                if (t.get("position") or t.get("track_position")) == shown_at
+            ),
+            None,
+        )
+        if _normalize(shown_title or "") != _normalize(title or ""):
+            state.song_began_at = None
 
     async def _idle_after_delay(self, delay_s: float, source: str) -> None:
         """Unified idle timer for both the vinyl silence-driven path
@@ -226,7 +278,6 @@ class _ShazamGateMixin:
         state.last_vinyl = None
         state.last_vinyl_confidence_set_at = None
         state.last_shazam_match_unix_ts = None
-        state.last_pin_unix_ts = None
         clear_first_miss_after_match(state)
         state.predicted_position = None
         state.side_timeline = None
@@ -235,10 +286,8 @@ class _ShazamGateMixin:
         state.pending_guess = None
         state.pending_shazam_only.clear()
         state.dismissed_guesses.clear()
-        if state.user_track_pin is not None:
-            log.info("pin released: reason=idle")
-        state.user_track_pin = None
-        state.pin_different_track_streak = 0
+        state.end_pick("stopped")
+        state.song_began_at = None
         state.fingerprint_anchor = None
         state.recent_fp_hits.clear()
         state.last_shazam_gated = None

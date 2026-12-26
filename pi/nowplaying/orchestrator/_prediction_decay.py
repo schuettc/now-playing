@@ -1,6 +1,6 @@
 """State-decay helpers — when to clear stale last_vinyl state.
 
-Contains: _decay_pin_check, _check_state_decay, _timeline_is_held,
+Contains: _pick_still_holds, _check_state_decay, _timeline_is_held,
 _tick_side_timeline.
 """
 from __future__ import annotations
@@ -15,11 +15,8 @@ from nowplaying.orchestrator._first_miss import (
     clear_first_miss_after_match,
 )
 from nowplaying.orchestrator._prediction_advance import iso_z
-from nowplaying.orchestrator.pin import (
-    _fingerprint_anchor_ttl_expired,
-    _pin_in_decay,
-    _pin_ttl_expired,
-)
+from nowplaying.orchestrator.hold import _fingerprint_anchor_ttl_expired
+from nowplaying.orchestrator.pick import time_is_up
 from nowplaying.orchestrator.prediction import _elapsed_in_track_s
 from nowplaying.orchestrator.streaming_idle import (
     NEEDS_ID_STREAK,
@@ -51,40 +48,28 @@ def _track_lifetime_elapsed(state: "State", age: float) -> bool:
 class _DecayMixin:
     """State-decay helpers.  Mixed into PredictionMixin."""
 
-    def _decay_pin_check(
-        self, state: "State", now_mono: float, age: float,
-    ) -> bool | None:
-        """Check whether the active pin suppresses state-decay or should be
-        cleared due to TTL expiry.
-
-        Returns True  — pin alive; decay suppressed (caller returns False).
-        Returns False — pin just expired; stamp refreshed and pin cleared
-                        (caller returns False — next beat enters advance flow).
-        Returns None  — no pin present; caller continues to anchor check.
+    def _pick_still_holds(self) -> bool:
+        """True while a pick holds. Ends it when its song's length is up, so
+        that the caller goes on to what comes next: the side timeline's next
+        track, or without a timeline the usual two misses before needs-id.
         """
-        pin = state.user_track_pin
-        if pin is None:
-            return None
-        if not _pin_ttl_expired(pin, now_mono):
-            log.debug(
-                "state-decay: suppressed — pin active release=%s pos=%s age=%.1fs",
-                pin.get("release_id"), pin.get("track_position"), age,
-            )
+        state = self.state
+        pick = state.pick
+        if pick is None:
+            return False
+        if not time_is_up(pick, datetime.now(timezone.utc)):
             return True
-        # Pin just TTL-expired: refresh stamp and clear so next heartbeat
-        # enters predicted-advance flow cleanly instead of flashing NEEDS_ID.
-        # See docs/features/pin-expiry-flashes-needs-id/ and
-        # docs/features/pin-clearance-no-predicted-advance-at-high-streak/.
-        log.info(
-            "state-decay: pin TTL expired — refreshing stamp, "
-            "clearing pin release=%s pos=%s age=%.1fs streak=%d",
-            pin.get("release_id"), pin.get("track_position"),
-            age, state.unmatched_streak,
-        )
-        state.last_vinyl_confidence_set_at = now_mono
-        state.user_track_pin = None
-        state.pin_different_track_streak = 0
+        state.end_pick("length")
+        state.last_vinyl_confidence_set_at = asyncio.get_running_loop().time()
         state.unmatched_streak = NEEDS_ID_STREAK - 1
+        # What Shazam last confirmed was before the picked song. The track
+        # after it is counted from here.
+        state.last_shazam_match_unix_ts = None
+        state.last_shazam_match_offset_s = None
+        state.last_shazam_match_position = None
+        state.last_unmatched_after_match_unix_ts = int(
+            pick.started_at.timestamp() + (pick.duration_s or 0)
+        )
         return False
 
     async def _check_state_decay(
@@ -105,7 +90,8 @@ class _DecayMixin:
           - last_vinyl_confidence_set_at is None (path that set last_vinyl
             was not a vinyl-recognition path, e.g. Sonos airplay/streaming)
           - age < STATE_DECAY_S (recognition is still fresh)
-          - user_track_pin is active and TTL not expired (user-authoritative)
+          - a pick holds: its track stays, and a picked record is only
+            left when its side timeline moves on to its next track
           - fingerprint_anchor is active and TTL not expired (strong
             ground-truth match that blocks predicted-advance)
             Note: when fingerprint_anchor has duration_seconds=None the anchor
@@ -115,6 +101,10 @@ class _DecayMixin:
         """
         state = self.state
         if state.last_vinyl is None:
+            return False
+        if self._pick_still_holds() and (
+            state.picked_track is not None or state.side_timeline is None
+        ):
             return False
         if state.side_timeline is not None:
             # A track the timeline holds is not decayed: it ends when its
@@ -130,10 +120,6 @@ class _DecayMixin:
         # This lets a predicted/guessed track persist for its real length instead
         # of a flat ~45s. See docs/features/guess-decay-on-track-remaining/.
         if not _track_lifetime_elapsed(state, age):
-            return False
-        # Coexistence: active pin suppresses decay (user is authoritative).
-        pin_result = self._decay_pin_check(state, now_mono, age)
-        if pin_result is not None:
             return False
         # Coexistence: active fingerprint anchor suppresses decay.
         anchor = state.fingerprint_anchor
@@ -156,7 +142,6 @@ class _DecayMixin:
         state.unmatched_streak = 0
         state.last_vinyl_confidence_set_at = None
         state.last_shazam_match_unix_ts = None
-        state.last_pin_unix_ts = None
         clear_first_miss_after_match(state)
         # _publish_needs_id internally routes through predicted-advance
         # when state.pending_guess is set — see its docstring. Both this
@@ -167,16 +152,8 @@ class _DecayMixin:
 
     @staticmethod
     def _timeline_is_held(state: "State", now_mono: float) -> bool:
-        """True while a user pin (outside its final decay window) or a live
-        fingerprint anchor holds the track on screen, so the timeline does
-        not run it out."""
-        pin = state.user_track_pin
-        if (
-            pin is not None
-            and not _pin_ttl_expired(pin, now_mono)
-            and not _pin_in_decay(pin, now_mono)
-        ):
-            return True
+        """True while a live fingerprint anchor holds the track on screen,
+        so the timeline does not run it out."""
         anchor = state.fingerprint_anchor
         return anchor is not None and not _fingerprint_anchor_ttl_expired(
             anchor, now_mono,
@@ -197,6 +174,7 @@ class _DecayMixin:
         )
         if action is not side_timeline.Action.ADVANCE:
             return False
+        state.song_began_at = None
         start = iso_z(tl.started_at)
         log.info(
             "timeline: advance side=%s position=%s start=%s (run-out)",

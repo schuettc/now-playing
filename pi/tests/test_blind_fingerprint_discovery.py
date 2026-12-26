@@ -55,7 +55,7 @@ def orch_cold_start(tmp_path):
     orch.state.idle_task = None
     orch.state.unmatched_streak = 3
     orch.state.predicted_position = {"track_position": "C11"}
-    orch.state.user_track_pin = None
+    orch.state.pick = orch.state.picked_track = None
     orch.state.fingerprint_anchor = None
     orch.state.dismissed_guesses = {}
     orch.state.pending_guess = None
@@ -86,7 +86,7 @@ def orch_no_rid(tmp_path):
     orch.state.idle_task = None
     orch.state.unmatched_streak = 2
     orch.state.predicted_position = None
-    orch.state.user_track_pin = None
+    orch.state.pick = orch.state.picked_track = None
     orch.state.fingerprint_anchor = None
     orch.state.dismissed_guesses = {}
     orch.state.pending_guess = None
@@ -364,7 +364,7 @@ def test_confirmation_path_unaffected_when_lock_present(
     orch.state.idle_task = None
     orch.state.unmatched_streak = 2
     orch.state.predicted_position = None
-    orch.state.user_track_pin = None
+    orch.state.pick = orch.state.picked_track = None
     orch.state.fingerprint_anchor = None
     orch.state.dismissed_guesses = {}
     orch.state.pending_guess = None
@@ -703,7 +703,7 @@ def test_confirmation_rejects_at_59_hits(monkeypatch, tmp_path):
     orch.state.idle_task = None
     orch.state.unmatched_streak = 2
     orch.state.predicted_position = None
-    orch.state.user_track_pin = None
+    orch.state.pick = orch.state.picked_track = None
     orch.state.fingerprint_anchor = None
     orch.state.dismissed_guesses = {}
     orch.state.pending_guess = None
@@ -755,7 +755,7 @@ def test_confirmation_accepts_at_60_hits(monkeypatch, tmp_path):
     orch.state.idle_task = None
     orch.state.unmatched_streak = 2
     orch.state.predicted_position = None
-    orch.state.user_track_pin = None
+    orch.state.pick = orch.state.picked_track = None
     orch.state.fingerprint_anchor = None
     orch.state.dismissed_guesses = {}
     orch.state.pending_guess = None

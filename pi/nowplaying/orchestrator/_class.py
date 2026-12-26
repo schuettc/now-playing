@@ -4,7 +4,7 @@ event handlers around the shared State.
 Composed from five mixins:
   SonosHandlersMixin       — Sonos/capture event handlers
   HeartbeatHandlersMixin   — heartbeat recognition cascade
-  PredictionMixin          — unmatched/prediction/pin/idle logic
+  PredictionMixin          — unmatched/prediction/pick/idle logic
   LLMHooksMixin            — LLM-assisted decisions
   PublishEnrichmentMixin   — payload enrichment and broadcast helpers
 """

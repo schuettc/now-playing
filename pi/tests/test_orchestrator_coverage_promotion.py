@@ -1,13 +1,13 @@
-"""Orchestrator-level tests for coverage-driven pin promotion.
+"""Orchestrator-level tests for coverage-driven promotion.
 
 Verifies that ``Orchestrator._schedule_coverage_promotion`` fires
 ``promotion.maybe_promote`` exactly when:
-  - a pin is active AND TTL not expired
+  - a picked track holds
   - audio is above the silence floor
   - ``promotion.should_promote_for_coverage`` finds a gap
 
 And does NOT fire when:
-  - no pin
+  - no pick
   - silence floor not met
   - no gap found (should_promote_for_coverage returns False)
 
@@ -21,13 +21,15 @@ but monkeypatch ``promotion.should_promote_for_coverage`` and
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
 import pytest
 
 from nowplaying.orchestrator.streaming_idle import MUSIC_DB
-from nowplaying.orchestrator.pin import ANCHOR_TTL_BUFFER_S, PIN_TTL_BUFFER_S
+from nowplaying.orchestrator.hold import ANCHOR_TTL_BUFFER_S
+from nowplaying.orchestrator.pick import Pick
 from nowplaying.vinyl import promotion
 
 # Frozen monotonic "now".
@@ -41,18 +43,17 @@ _SILENCE_LEVEL = MUSIC_DB - 10.0
 _FAKE_WAV = b"RIFF\x00\x00\x00\x00WAVEfmt "  # minimal stub — never decoded
 
 
-def _make_pin(elapsed_s: float = 30.0, duration_s: float = 286.0) -> dict:
-    return {
-        "release_id": 31427573,
-        "track_position": "C10",
-        "monotonic_ts": _MONO_NOW - elapsed_s,
-        "duration_seconds": duration_s,
-    }
+def _pick(elapsed_s: float = 30.0, duration_s: float = 286.0) -> Pick:
+    started = datetime.now(timezone.utc) - timedelta(seconds=elapsed_s)
+    return Pick(
+        correction_id=7, release_id=31427573, track_position="C10",
+        picked_at=started, started_at=started, duration_s=duration_s,
+    )
 
 
 @pytest.fixture
 def orch(monkeypatch):
-    """Minimal Orchestrator with fingerprint_enabled + an active pin."""
+    """Minimal Orchestrator with fingerprint_enabled + an active pick."""
     from nowplaying.main import Orchestrator
 
     fake_loop = mock.MagicMock()
@@ -62,15 +63,14 @@ def orch(monkeypatch):
     o = Orchestrator.__new__(Orchestrator)
     o.fingerprint_enabled = True
     o.state = mock.MagicMock()
-    o.state.user_track_pin = _make_pin()
-    # Default: no anchor (pin path is the focus of the original PR #183
-    # tests). Anchor-driven cases opt in by overriding.
+    o.state.pick = o.state.picked_track = _pick()
+    # Default: no anchor (the pick path is the focus of the first tests). Anchor-driven cases opt in by overriding.
     o.state.fingerprint_anchor = None
     o.state.sonos_source = "vinyl"
     return o
 
 
-# ── Test A — pin active + gap → maybe_promote is scheduled ───────────────
+# ── Test A — pick active + gap → maybe_promote is scheduled ───────────────
 
 
 @pytest.mark.asyncio
@@ -88,7 +88,7 @@ async def test_gap_schedules_maybe_promote(orch, monkeypatch):
     assert create_task_mock.called, "expected asyncio.create_task to be called"
 
 
-# ── Test B — pin active + no gap → maybe_promote NOT called ──────────────
+# ── Test B — pick active + no gap → maybe_promote NOT called ──────────────
 
 
 @pytest.mark.asyncio
@@ -106,13 +106,13 @@ async def test_no_gap_skips_maybe_promote(orch, monkeypatch):
     create_task_mock.assert_not_called()
 
 
-# ── Test C — no pin → maybe_promote NOT called ───────────────────────────
+# ── Test C — no pick → maybe_promote NOT called ───────────────────────────
 
 
 @pytest.mark.asyncio
-async def test_no_pin_skips_promotion(orch, monkeypatch):
-    """Without an active pin, no coverage promotion fires."""
-    orch.state.user_track_pin = None
+async def test_no_pick_skips_promotion(orch, monkeypatch):
+    """Without an active pick, no coverage promotion fires."""
+    orch.state.pick = orch.state.picked_track = None
 
     monkeypatch.setattr(
         promotion, "should_promote_for_coverage", lambda *a, **kw: True,
@@ -155,15 +155,14 @@ async def test_fingerprint_disabled_skips_promotion(orch, monkeypatch):
     create_task_mock.assert_not_called()
 
 
-# ── Test F — expired pin → maybe_promote NOT called ───────────────────────
+# ── Test F — pick over → maybe_promote NOT called ───────────────────────
 
 
 @pytest.mark.asyncio
-async def test_expired_pin_skips_promotion(orch, monkeypatch):
-    """Pin whose TTL has elapsed does not trigger promotion."""
-    # elapsed_s > duration + TTL_BUFFER → expired.
-    orch.state.user_track_pin = _make_pin(
-        elapsed_s=286.0 + PIN_TTL_BUFFER_S + 60.0,
+async def test_a_pick_whose_time_is_up_teaches_nothing(orch, monkeypatch):
+    """From the song's last second on, the audio is not the picked song's."""
+    orch.state.pick = orch.state.picked_track = _pick(
+        elapsed_s=286.0,
         duration_s=286.0,
     )
 
@@ -196,7 +195,7 @@ async def test_coverage_promotion_fires_on_fingerprint_hit(monkeypatch):
     o = Orchestrator.__new__(Orchestrator)
     o.fingerprint_enabled = True
     o.state = mock.MagicMock()
-    o.state.user_track_pin = _make_pin()
+    o.state.pick = o.state.picked_track = _pick()
     o.state.sonos_source = "vinyl"
     o.state.last_vinyl = {
         "release_id": 31427573,
@@ -258,7 +257,7 @@ async def test_coverage_promotion_fires_on_fingerprint_hit(monkeypatch):
     schedule_mock.assert_called_once_with(_FAKE_WAV, _MUSIC_LEVEL)
 
 
-# ── Tests for anchor-driven coverage promotion (no pin) ───────────────────
+# ── Tests for anchor-driven coverage promotion (no pick) ───────────────────
 
 
 def _make_anchor(
@@ -279,13 +278,13 @@ def _make_anchor(
 
 @pytest.mark.asyncio
 async def test_anchor_active_no_pin_fires_on_gap(orch, monkeypatch):
-    """Anchor present, no pin, gap detected → promotion fires.
+    """Anchor present, no pick, gap detected → promotion fires.
 
     Current track_position_s = last_matched_ref_position_s + elapsed_since_match
     = 180 + 10 = 190s. should_promote_for_coverage returns True (gap), so
     promotion is scheduled with the computed position.
     """
-    orch.state.user_track_pin = None
+    orch.state.pick = orch.state.picked_track = None
     orch.state.fingerprint_anchor = _make_anchor(
         last_pos_s=180.0, elapsed_since_match_s=10.0,
     )
@@ -315,8 +314,8 @@ async def test_anchor_active_no_pin_fires_on_gap(orch, monkeypatch):
 
 @pytest.mark.asyncio
 async def test_anchor_active_no_pin_no_gap_skips(orch, monkeypatch):
-    """Anchor present, no pin, no gap (ref already exists near position) → no promotion."""
-    orch.state.user_track_pin = None
+    """Anchor present, no pick, no gap (ref already exists near position) → no promotion."""
+    orch.state.pick = orch.state.picked_track = None
     orch.state.fingerprint_anchor = _make_anchor()
 
     monkeypatch.setattr(
@@ -334,7 +333,7 @@ async def test_expired_anchor_skips_promotion(orch, monkeypatch):
 
     elapsed_since_match > duration + ANCHOR_TTL_BUFFER → anchor expired.
     """
-    orch.state.user_track_pin = None
+    orch.state.pick = orch.state.picked_track = None
     orch.state.fingerprint_anchor = _make_anchor(
         last_pos_s=180.0,
         elapsed_since_match_s=286.0 + ANCHOR_TTL_BUFFER_S + 60.0,
@@ -351,15 +350,15 @@ async def test_expired_anchor_skips_promotion(orch, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_pin_and_anchor_both_active_pin_path_wins(orch, monkeypatch):
-    """When both pin and anchor are set, the pin path drives promotion.
+async def test_a_pick_goes_before_an_anchor(orch, monkeypatch):
+    """When both pick and anchor are set, the pick path drives promotion.
 
     Regression guard: anchor-driven coverage is a fallback, never a
-    replacement for pin. The fixture's _make_pin() defaults to
-    elapsed_s=30, so track_position_s should be 30 (pin elapsed),
+    replacement for pick. The fixture's _pick() defaults to
+    elapsed_s=30, so track_position_s should be 30 (pick elapsed),
     not 190 (anchor-derived).
     """
-    orch.state.user_track_pin = _make_pin(elapsed_s=30.0, duration_s=286.0)
+    orch.state.pick = orch.state.picked_track = _pick(elapsed_s=30.0, duration_s=286.0)
     orch.state.fingerprint_anchor = _make_anchor(
         last_pos_s=180.0, elapsed_since_match_s=10.0,
     )
@@ -376,9 +375,9 @@ async def test_pin_and_anchor_both_active_pin_path_wins(orch, monkeypatch):
     with mock.patch("asyncio.create_task"):
         await orch._schedule_coverage_promotion(_FAKE_WAV, _MUSIC_LEVEL)
 
-    # Pin path: elapsed_s=30 from _make_pin. Anchor's 190 would be wrong.
-    assert spy_args["track_position_s"] == pytest.approx(30.0), (
-        "pin path must take precedence — track_position_s should be the pin's elapsed, "
+    # Pick path: elapsed_s=30 from _make_pin. Anchor's 190 would be wrong.
+    assert spy_args["track_position_s"] == pytest.approx(30.0, abs=1), (
+        "pick path must take precedence — track_position_s should be the pick's elapsed, "
         f"not the anchor's derived position. got {spy_args['track_position_s']}"
     )
 
@@ -388,7 +387,7 @@ async def test_anchor_missing_last_pos_field_silent_skip(orch, monkeypatch):
     """Defensive: an anchor dict written by an older build that lacks
     last_matched_ref_position_s must NOT crash. Silent skip; next strong
     fingerprint match will refresh the anchor with the new field."""
-    orch.state.user_track_pin = None
+    orch.state.pick = orch.state.picked_track = None
     anchor = _make_anchor()
     del anchor["last_matched_ref_position_s"]
     orch.state.fingerprint_anchor = anchor
@@ -405,7 +404,7 @@ async def test_anchor_missing_last_pos_field_silent_skip(orch, monkeypatch):
 @pytest.mark.asyncio
 async def test_anchor_active_silence_floor_skips(orch, monkeypatch):
     """Silence gate applies in anchor mode too — no garbage refs from between-track quiet."""
-    orch.state.user_track_pin = None
+    orch.state.pick = orch.state.picked_track = None
     orch.state.fingerprint_anchor = _make_anchor()
 
     monkeypatch.setattr(

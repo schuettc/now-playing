@@ -4,10 +4,10 @@ Tests cover every branch of ``Orchestrator._check_state_decay``:
   - no-op when last_vinyl is None
   - no-op when confidence stamp is None (unstamped path, e.g. Sonos)
   - no-op when age < STATE_DECAY_S
-  - decay fires when age >= STATE_DECAY_S, no pin, no anchor
-  - decay suppressed by active (non-expired) user_track_pin
+  - decay fires when age >= STATE_DECAY_S, no pick, no anchor
+  - decay suppressed by a pick, to its song's last second
   - decay suppressed by active (non-expired) fingerprint_anchor
-  - decay fires when pin is present but TTL-expired
+  - a pick whose time is up gives the next miss a clean start
   - decay fires when anchor is present but TTL-expired
   - streak is reset to 0 when decay fires
   - confidence stamp is cleared when decay fires
@@ -15,11 +15,13 @@ Tests cover every branch of ``Orchestrator._check_state_decay``:
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
 from nowplaying.orchestrator._class import Orchestrator
+from nowplaying.orchestrator.pick import Pick
 from nowplaying.orchestrator.state import State
 from nowplaying.orchestrator.streaming_idle import NEEDS_ID_STREAK, STATE_DECAY_S
 
@@ -35,6 +37,14 @@ def _make_state(**kwargs) -> State:
     for k, v in kwargs.items():
         setattr(s, k, v)
     return s
+
+
+def _pick(position: str, *, ago_s: float, duration_s: float | None) -> Pick:
+    started = datetime.now(timezone.utc) - timedelta(seconds=ago_s)
+    return Pick(
+        correction_id=7, release_id=12345, track_position=position,
+        picked_at=started, started_at=started, duration_s=duration_s,
+    )
 
 
 def _make_orchestrator(state: State) -> Orchestrator:
@@ -115,15 +125,10 @@ async def test_decay_clears_state() -> None:
 
 
 @pytest.mark.asyncio
-async def test_no_decay_with_active_pin() -> None:
-    """Active pin (no duration → never TTL-expired) suppresses decay."""
+async def test_no_decay_while_a_pick_holds() -> None:
+    """A pick with no length suppresses decay."""
     state = _make_state()
-    state.user_track_pin = {
-        "release_id": 12345,
-        "track_position": "A1",
-        "monotonic_ts": _NOW - 10,
-        "duration_seconds": None,  # no TTL — pin never expires
-    }
+    state.pick = _pick("A1", ago_s=1000, duration_s=None)
     result = await _run_check(state, stamp_age_s=STATE_DECAY_S + 5)
     assert result is False
 
@@ -144,58 +149,26 @@ async def test_no_decay_with_active_anchor() -> None:
 
 
 @pytest.mark.asyncio
-async def test_pin_ttl_expiry_refreshes_stamp_and_clears_pin() -> None:
-    """When a pin TTL has just expired, decay must NOT fire — instead the
-    confidence stamp is refreshed and the pin is cleared, giving the next
-    heartbeat a clean window to run predicted-advance.
-
-    See docs/features/pin-expiry-flashes-needs-id/.
-    """
-    state = _make_state()
-    # PIN_TTL_BUFFER_S = 0; set duration_seconds=5, elapsed=25 → expired
-    state.user_track_pin = {
-        "release_id": 12345,
-        "track_position": "A1",
-        "monotonic_ts": _NOW - 25,
-        "duration_seconds": 5,
-    }
-    result = await _run_check(state, stamp_age_s=STATE_DECAY_S + 5)
-    assert result is False
-    assert state.user_track_pin is None
-    assert state.last_vinyl_confidence_set_at == _NOW
-
-
-@pytest.mark.asyncio
-async def test_pin_ttl_expiry_resets_streak_for_predicted_advance() -> None:
-    """When a pin TTL expires, _check_state_decay must reset unmatched_streak
-    so the next heartbeat (which increments it by 1) lands on
-    NEEDS_ID_STREAK and triggers the seed-prediction branch in
-    _handle_unmatched_music_level. Without this reset the streak stays at
-    its pin-window value (20+) and the seed branch (gated on
-    streak == NEEDS_ID_STREAK) never fires — kiosk gets stuck in
-    "(still in NEEDS_ID)".
-
-    See docs/features/pin-clearance-no-predicted-advance-at-high-streak/.
-    """
+async def test_a_pick_whose_time_is_up_gives_the_next_miss_a_clean_start() -> None:
+    """With no side timeline to follow, the track doesn't drop to needs-id at
+    once: the stamp is fresh and the next miss is the one that seeds the next
+    track, however many there were while the pick held."""
     state = _make_state(unmatched_streak=22)
-    state.user_track_pin = {
-        "release_id": 12345,
-        "track_position": "B6",
-        "monotonic_ts": _NOW - 100,
-        "duration_seconds": 60,  # expired
-    }
-    result = await _run_check(state, stamp_age_s=STATE_DECAY_S + 5)
-    assert result is False
-    assert state.user_track_pin is None
+    state.pick = _pick("B6", ago_s=61, duration_s=60)
+    orch = _make_orchestrator(state)
+    state.last_vinyl_confidence_set_at = _NOW - (STATE_DECAY_S + 5)
+    with patch("asyncio.get_running_loop") as mock_loop:
+        mock_loop.return_value.time.return_value = _NOW
+        assert await orch._check_state_decay("vinyl", -20.0) is False
+    orch.bcast.publish.assert_not_called()
+    assert state.pick is None
     assert state.last_vinyl_confidence_set_at == _NOW
-    # The fix: streak is reset to NEEDS_ID_STREAK - 1 so the next
-    # heartbeat's increment lands exactly on NEEDS_ID_STREAK.
     assert state.unmatched_streak == NEEDS_ID_STREAK - 1
 
 
 @pytest.mark.asyncio
-async def test_pin_ttl_expiry_then_next_heartbeat_fires_predicted_advance() -> None:
-    """Integration: after pin TTL expiry resets the streak, the next
+async def test_the_miss_after_a_picks_time_is_up_seeds_the_next_track() -> None:
+    """Integration: after the pick's time is up the
     unmatched music-level heartbeat must reach the seed-prediction branch
     (streak == NEEDS_ID_STREAK after increment) and invoke
     _seed_prediction_from_last_vinyl.
@@ -210,26 +183,20 @@ async def test_pin_ttl_expiry_then_next_heartbeat_fires_predicted_advance() -> N
     }
     # track_started_at way back so the duration guard passes
     # (elapsed >= duration - tolerance).
-    from datetime import datetime, timedelta, timezone
     state.track_started_at = (
         datetime.now(timezone.utc) - timedelta(seconds=400)
     ).isoformat(timespec="seconds").replace("+00:00", "Z")
-    state.user_track_pin = {
-        "release_id": 12345,
-        "track_position": "B6",
-        "monotonic_ts": _NOW - 100,
-        "duration_seconds": 60,  # expired
-    }
+    state.pick = _pick("B6", ago_s=400, duration_s=339)
     state.last_vinyl_confidence_set_at = _NOW - (STATE_DECAY_S + 5)
     orch = _make_orchestrator(state)
     orch._seed_prediction_from_last_vinyl = AsyncMock(return_value=True)
 
     with patch("asyncio.get_running_loop") as mock_loop:
         mock_loop.return_value.time.return_value = _NOW
-        # Heartbeat 1: pin TTL expiry — _check_state_decay resets streak.
+        # Heartbeat 1: the pick's time is up; the streak starts over.
         fired = await orch._check_state_decay("vinyl", -20.0)
         assert fired is False
-        assert state.user_track_pin is None
+        assert state.pick is None
         assert state.unmatched_streak == NEEDS_ID_STREAK - 1
         # Heartbeat 2: increment streak, route to music-level handler.
         state.unmatched_streak += 1
@@ -237,34 +204,6 @@ async def test_pin_ttl_expiry_then_next_heartbeat_fires_predicted_advance() -> N
         await orch._handle_unmatched_music_level("vinyl", -20.0)
 
     orch._seed_prediction_from_last_vinyl.assert_awaited_once()
-
-
-@pytest.mark.asyncio
-async def test_no_needs_id_flash_on_pin_expiry_between_tracks() -> None:
-    """End-to-end: when a user-pinned track's TTL expires at end of track,
-    the immediate next heartbeat must NOT publish NEEDS_ID. The pin-expiry
-    branch refreshes the stamp and clears the pin, so state-decay holds and
-    the unmatched-streak path runs (which gives predicted-advance time to
-    fire on a later heartbeat).
-    """
-    state = _make_state()
-    # Stamp is "as old as the pin TTL" — matches the live bug scenario where
-    # the stamp was set at pin time and is now > STATE_DECAY_S.
-    state.user_track_pin = {
-        "release_id": 12345,
-        "track_position": "B7",
-        "monotonic_ts": _NOW - 100,
-        "duration_seconds": 77,  # 100 > 77 (PIN_TTL_BUFFER_S=0) → expired
-    }
-    orch = _make_orchestrator(state)
-    state.last_vinyl_confidence_set_at = _NOW - 99.0  # mirrors live log
-    with patch("asyncio.get_running_loop") as mock_loop:
-        mock_loop.return_value.time.return_value = _NOW
-        fired = await orch._check_state_decay("vinyl", -40.0)
-    assert fired is False, "state-decay must not fire on the pin-expiry heartbeat"
-    orch.bcast.publish.assert_not_called()
-    assert state.user_track_pin is None
-    assert state.last_vinyl_confidence_set_at == _NOW
 
 
 @pytest.mark.asyncio

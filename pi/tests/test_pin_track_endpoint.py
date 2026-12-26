@@ -7,18 +7,16 @@ docs/features/tracklist-click-to-identify/plan.md:
   - broadcaster publish
   - 4xx machine-readable `reason` codes
   - case/whitespace tolerance on track_position
-  - pin_ttl_seconds null when duration unknown
-  - pin TTL computed from remaining time (pin-ttl-remaining-time)
 """
 
 from __future__ import annotations
 
 import asyncio
 import sys
-import time
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import pytest
 from aiohttp import web
 
 _PI_ROOT = Path(__file__).resolve().parents[1]
@@ -26,8 +24,9 @@ if str(_PI_ROOT) not in sys.path:
     sys.path.insert(0, str(_PI_ROOT))
 
 from nowplaying import control  # noqa: E402
-from nowplaying.main import MIN_PIN_TTL_S, State  # noqa: E402
-from nowplaying.orchestrator.pin import ASSUMED_LOCK_POSITION_S  # noqa: E402
+from nowplaying.main import State  # noqa: E402
+
+pytestmark = pytest.mark.usefixtures("play_db")
 
 
 def _mk_request(state, body):
@@ -72,11 +71,6 @@ def _run(coro):
 
 
 def test_pin_track_happy_path_returns_canonical_payload():
-    """pin_ttl_seconds is the scaling-lock hold: with no reliable position cue
-    the lock assumes ASSUMED_LOCK_POSITION_S into the track, so the hold is
-    duration − ASSUMED_LOCK_POSITION_S. See
-    docs/features/advance-on-shazam-quiet-records/.
-    """
     state = State()
     state.last_vinyl = _locked_album()
     req = _mk_request(state, {"release_id": 100, "track_position": "B3"})
@@ -89,25 +83,28 @@ def test_pin_track_happy_path_returns_canonical_payload():
     assert payload["track_position"] == "B3"
     assert payload["title"] == "Stem / Long Stem"
     assert payload["duration_seconds"] == 540
-    assert payload["pin_ttl_seconds"] == 540 - ASSUMED_LOCK_POSITION_S
 
 
-def test_pin_track_sets_user_track_pin():
-    """Pin duration stored in state is the scaling-lock hold (= full duration
-    minus the assumed lock position when no reliable cue exists)."""
+def test_pin_track_makes_the_track_the_pick():
+    from nowplaying.history import corrections
+
     state = State()
     state.last_vinyl = _locked_album()
-    state.pin_different_track_streak = 2
     req = _mk_request(state, {"release_id": 100, "track_position": "B3"})
+    req.app["broadcaster"]._last = {**_locked_album(), "source": "vinyl"}
     _run(control.pin_track(req))
-    assert state.user_track_pin is not None
-    assert state.user_track_pin["release_id"] == 100
-    assert state.user_track_pin["track_position"] == "B3"
-    assert state.user_track_pin["duration_seconds"] == 540 - ASSUMED_LOCK_POSITION_S
-    assert state.pin_different_track_streak == 0
+    pick = state.pick
+    assert (pick.release_id, pick.track_position, pick.duration_s) == (100, "B3", 540)
+    saved = corrections.get(pick.correction_id)
+    assert (saved["kind"], saved["release_id"], saved["track_position"]) == ("pick", 100, "B3")
+    assert saved["before"] == {
+        "release_id": 100, "track_position": "A1", "artist": "DJ Shadow",
+        "title": "Endtroducing", "album": "Endtroducing",
+    }
+    assert state.last_vinyl["pick"] == {"id": pick.correction_id, "track_position": "B3"}
 
 
-def test_pin_track_mutates_last_vinyl_in_place():
+def test_pin_track_shows_the_track():
     state = State()
     state.last_vinyl = _locked_album()
     req = _mk_request(state, {"release_id": 100, "track_position": "B3"})
@@ -145,10 +142,10 @@ def test_pin_track_position_normalizes_case_and_whitespace():
     import json
     payload = json.loads(resp.body.decode())
     assert payload["track_position"] == "B3"
-    assert state.user_track_pin["track_position"] == "B3"
+    assert state.pick.track_position == "B3"
 
 
-def test_pin_track_pin_ttl_null_when_duration_unknown():
+def test_a_pick_with_no_length_never_runs_out():
     state = State()
     state.last_vinyl = _locked_album()
     req = _mk_request(state, {"release_id": 100, "track_position": "C2"})
@@ -156,7 +153,7 @@ def test_pin_track_pin_ttl_null_when_duration_unknown():
     import json
     payload = json.loads(resp.body.decode())
     assert payload["duration_seconds"] is None
-    assert payload["pin_ttl_seconds"] is None
+    assert state.pick.duration_s is None
     # And last_vinyl drops the stale duration when the new track has none
     assert "duration_seconds" not in state.last_vinyl
 
@@ -175,7 +172,7 @@ def test_pin_track_no_album_locked_when_last_vinyl_none():
     assert payload["ok"] is False
     assert payload["reason"] == "no-album-locked"
     # No state mutation
-    assert state.user_track_pin is None
+    assert state.pick is None
 
 
 def test_pin_track_no_album_locked_when_release_id_missing():
@@ -198,7 +195,7 @@ def test_pin_track_release_id_mismatch():
     import json
     payload = json.loads(resp.body.decode())
     assert payload["reason"] == "release-id-mismatch"
-    assert state.user_track_pin is None
+    assert state.pick is None
     # last_vinyl untouched
     assert state.last_vinyl["track_position"] == "A1"
 
@@ -215,7 +212,7 @@ def test_pin_track_position_not_in_tracklist():
     import json
     payload = json.loads(resp.body.decode())
     assert payload["reason"] == "position-not-in-tracklist"
-    assert state.user_track_pin is None
+    assert state.pick is None
     # last_vinyl untouched on failure
     assert state.last_vinyl["track_position"] == "A1"
 
@@ -277,317 +274,5 @@ def test_pin_track_falls_back_to_catalog_when_payload_tracklist_empty():
         req = _mk_request(state, {"release_id": 100, "track_position": "B3"})
         resp = _run(control.pin_track(req))
     assert resp.status == 200
-    assert state.user_track_pin["track_position"] == "B3"
-    # No reliable cue → scaling-lock hold = duration − assumed lock position.
-    assert state.user_track_pin["duration_seconds"] == 540 - ASSUMED_LOCK_POSITION_S
-
-
-# ---- scaling-lock hold tests (advance-on-shazam-quiet-records) -------
-
-
-def test_pin_ttl_ignores_track_started_at_drift():
-    """A manual lock must NOT be shortened by the dead-reckoned
-    state.track_started_at — only reliable position cues scale the hold.
-
-    Scenario: 180s track, state.track_started_at says 30s ago (drift-prone).
-    With no reliable cue (no anchor / audible-edge / first-miss), the lock
-    assumes ASSUMED_LOCK_POSITION_S, so the hold is 180 − 45 = 135 —
-    independent of track_started_at.
-    """
-    state = State()
-    state.track_started_at = time.strftime(
-        "%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 30),
-    )
-    tracklist = [{"position": "A1", "side": "A", "title": "Turntabled", "duration_seconds": 180}]
-    state.last_vinyl = {
-        "release_id": 42,
-        "track_position": "A1",
-        "artist": "Test Artist",
-        "album": "Test Album",
-        "duration_seconds": 180,
-        "tracklist": tracklist,
-    }
-    req = _mk_request(state, {"release_id": 42, "track_position": "A1"})
-    resp = _run(control.pin_track(req))
-
-    import json
-    payload = json.loads(resp.body.decode())
-    assert resp.status == 200
-    expected_ttl = 180 - ASSUMED_LOCK_POSITION_S
-    assert payload["pin_ttl_seconds"] == expected_ttl
-    assert state.user_track_pin["duration_seconds"] == expected_ttl
-    # Raw duration still reported in response body for display
-    assert payload["duration_seconds"] == 180
-
-
-def test_pin_ttl_assumes_lock_position_when_no_cue():
-    """With no reliable position cue, the hold = duration − assumed position."""
-    state = State()
-    state.last_vinyl = {
-        "release_id": 42,
-        "track_position": "A1",
-        "artist": "Test Artist",
-        "album": "Test Album",
-        "tracklist": [
-            {"position": "A1", "side": "A", "title": "Song", "duration_seconds": 200},
-        ],
-    }
-    req = _mk_request(state, {"release_id": 42, "track_position": "A1"})
-    resp = _run(control.pin_track(req))
-    import json
-    payload = json.loads(resp.body.decode())
-    assert payload["pin_ttl_seconds"] == 200 - ASSUMED_LOCK_POSITION_S
-
-
-def test_pin_ttl_assumed_position_capped_by_short_track_duration():
-    """Locking a short track must not assume it's almost over.
-
-    Regression for the live 'Lucky' case (48s track): a flat 45s assumption
-    made the hold 48-45=3 → floored to 30 and born entirely in the decay
-    window, so predicted-advance jumped immediately. The assumption is capped
-    at duration/3, so a 48s track assumes ~16s in → hold ≈ 32 (NOT floored).
-    See docs/features/advance-on-shazam-quiet-records/.
-    """
-    state = State()
-    state.last_vinyl = {
-        "release_id": 42,
-        "track_position": "A3",
-        "artist": "Local H",
-        "album": "Pack Up The Cats",
-        "tracklist": [
-            {"position": "A3", "side": "A", "title": "Lucky", "duration_seconds": 48},
-        ],
-    }
-    req = _mk_request(state, {"release_id": 42, "track_position": "A3"})
-    resp = _run(control.pin_track(req))
-    import json
-    payload = json.loads(resp.body.decode())
-    # lock_position = min(45, 48/3=16) = 16 → hold = 48 - 16 = 32 (above floor)
-    assert payload["pin_ttl_seconds"] == 32
-    assert state.user_track_pin["duration_seconds"] == 32
-
-
-def test_pin_ttl_floored_at_min_pin_ttl_near_end_of_track():
-    """A pin whose reliable cue lands near the track end is floored at
-    MIN_PIN_TTL_S.
-
-    Scenario: 90s track, Shazam first-miss 70s ago (a reliable position cue).
-    hold = 90 − 70 = 20 → floored to MIN_PIN_TTL_S (30s).
-    """
-    now_epoch = 1_600_000_000.0  # fixed epoch — no sub-second rounding
-    first_miss_at = int(now_epoch - 70)
-
-    state = State()
-    state.last_unmatched_after_match_unix_ts = first_miss_at
-    state.last_vinyl = {
-        "release_id": 42,
-        "track_position": "A1",
-        "artist": "Test",
-        "album": "Short",
-        "tracklist": [
-            {"position": "A1", "side": "A", "title": "Brief", "duration_seconds": 90},
-        ],
-    }
-    req = _mk_request(state, {"release_id": 42, "track_position": "A1"})
-
-    with patch("nowplaying.control._shared.time.time", return_value=now_epoch):
-        resp = _run(control.pin_track(req))
-
-    import json
-    payload = json.loads(resp.body.decode())
-    # 90 - 70 = 20 → floored to 30
-    assert payload["pin_ttl_seconds"] == MIN_PIN_TTL_S
-    assert state.user_track_pin["duration_seconds"] == MIN_PIN_TTL_S
-
-
-def test_pin_ttl_none_when_duration_unknown():
-    """When duration is unknown, pin_ttl_seconds is null (existing behavior preserved)."""
-    state = State()
-    state.last_vinyl = _locked_album()
-    req = _mk_request(state, {"release_id": 100, "track_position": "C2"})
-    resp = _run(control.pin_track(req))
-    import json
-    payload = json.loads(resp.body.decode())
-    assert payload["duration_seconds"] is None
-    assert payload["pin_ttl_seconds"] is None
-    assert state.user_track_pin["duration_seconds"] is None
-
-
-# ---- predicted-advance latency (forward refs anchor) ----------------
-
-
-def test_pin_after_predicted_advance_sets_initial_position_from_first_miss():
-    """When pin lands after predicted-advance, initial_track_position_s
-    reflects elapsed since the first Shazam miss after the prior confirm
-    — NOT 0.0. See docs/features/pin-position-ignores-predicted-advance-latency/.
-
-    Scenario: Shazam confirmed prior track, then 2 misses fired
-    predicted-advance, then user pinned. ~30s of real audio has played.
-    """
-    now_epoch = 1_700_000_000.0
-    first_miss_at = int(now_epoch - 30)  # first miss was 30s ago
-
-    state = State()
-    state.last_vinyl = _locked_album()
-    state.last_unmatched_after_match_unix_ts = first_miss_at
-    req = _mk_request(state, {"release_id": 100, "track_position": "B3"})
-    with patch("nowplaying.control._shared.time.time", return_value=now_epoch):
-        resp = _run(control.pin_track(req))
-    assert resp.status == 200
-    assert state.user_track_pin is not None
-    initial_pos = state.user_track_pin["initial_track_position_s"]
-    assert 28.0 <= initial_pos <= 32.0, (
-        f"expected ~30s initial position, got {initial_pos}"
-    )
-    # track_started_at should reflect the inferred track start, not pin time
-    expected_started_iso = time.strftime(
-        "%Y-%m-%dT%H:%M:%SZ", time.gmtime(first_miss_at),
-    )
-    assert state.track_started_at == expected_started_iso
-
-
-def test_pin_after_predicted_advance_ttl_subtracts_initial_position():
-    """When pin lands after predicted-advance, the Shazam first-miss is a
-    reliable position cue, so the hold scales from it — the pin doesn't
-    outlive the real track end.
-
-    See docs/features/advance-on-shazam-quiet-records/.
-
-    Scenario: 540s track (B3), first miss 30s ago. hold = 540 − 30 = 510
-    (no safety margin — the decay window replaces it).
-    """
-    now_epoch = 1_700_000_000.0
-    first_miss_at = int(now_epoch - 30)
-
-    state = State()
-    state.last_vinyl = _locked_album()
-    state.last_unmatched_after_match_unix_ts = first_miss_at
-    req = _mk_request(state, {"release_id": 100, "track_position": "B3"})
-    with patch("nowplaying.control._shared.time.time", return_value=now_epoch):
-        resp = _run(control.pin_track(req))
-
-    import json
-    payload = json.loads(resp.body.decode())
-    assert resp.status == 200
-    # 540 - 30 (reliable first-miss elapsed) = 510
-    expected_ttl = max(MIN_PIN_TTL_S, 540 - 30)
-    assert payload["pin_ttl_seconds"] == expected_ttl, (
-        f"expected TTL ~{expected_ttl} (= 540 - 30); got "
-        f"{payload['pin_ttl_seconds']}"
-    )
-    assert state.user_track_pin["duration_seconds"] == expected_ttl
-
-
-def test_pin_without_first_miss_history_uses_zero_initial_position():
-    """Regression: pin with no prior recognition history → initial=0.0 (unchanged).
-    """
-    state = State()
-    state.last_vinyl = _locked_album()
-    state.last_unmatched_after_match_unix_ts = None
-    req = _mk_request(state, {"release_id": 100, "track_position": "B3"})
-    resp = _run(control.pin_track(req))
-    assert resp.status == 200
-    assert state.user_track_pin["initial_track_position_s"] == 0.0
-
-
-# ---- backfill boundary integration (pin-backfill-boundary-clobbered-by-self) -
-
-
-def test_pin_backfill_uses_prior_shazam_when_no_prior_pin():
-    """First pin in session: state.last_pin_unix_ts is None at handler entry.
-
-    The handler must pass the *prior* (None) value through to the backfill
-    scheduler so the boundary anchors to last_shazam_match_unix_ts, NOT to
-    the current pin's just-stamped timestamp.
-
-    Regression guard for the bug where `_apply_user_track_pin` clobbered
-    `state.last_pin_unix_ts` BEFORE `_schedule_pin_backfill` read it,
-    collapsing the window to [pin_ts, pin_ts] and scheduling zero clips.
-
-    See docs/features/pin-backfill-boundary-clobbered-by-self/.
-    """
-    now_epoch = 1_700_000_000.0
-    shazam_ts = int(now_epoch - 30)
-
-    state = State()
-    state.last_vinyl = _locked_album()
-    state.last_shazam_match_unix_ts = shazam_ts
-    state.last_pin_unix_ts = None
-    # B3 differs from the locked-album's A1, so the predicted-transition
-    # boundary path is exercised.
-    async def _drive():
-        req = _mk_request(state, {"release_id": 100, "track_position": "B3"})
-        with patch(
-            "nowplaying.control.pin_track.promotion.schedule_backfill_promotions",
-            new=AsyncMock(return_value=1),
-        ) as mock_backfill, patch(
-            "nowplaying.control.pin_track.time.time", return_value=now_epoch,
-        ):
-            resp = await control.pin_track(req)
-            await asyncio.sleep(0)  # let the create_task'd backfill awaitable run
-        return resp, mock_backfill
-
-    resp, mock_backfill = _run(_drive())
-    assert resp.status == 200
-    assert mock_backfill.called, "backfill must be scheduled, not skipped"
-    kwargs = mock_backfill.call_args.kwargs
-    assert kwargs["audible_edge_unix_ts"] == shazam_ts, (
-        f"boundary must anchor to prior Shazam ts {shazam_ts}, "
-        f"got {kwargs['audible_edge_unix_ts']} (likely pin's own ts)"
-    )
-    assert kwargs["pin_unix_ts"] == int(now_epoch)
-
-
-def test_pin_backfill_uses_prior_pin_when_more_recent_than_shazam():
-    """Chained pin: a prior pin exists from a few minutes ago, Shazam is older.
-
-    Handler must pass the *prior* last_pin_unix_ts (not the value it
-    just stamped via _apply_user_track_pin) to the backfill scheduler.
-    """
-    now_epoch = 1_700_000_000.0
-    shazam_ts = int(now_epoch - 300)  # 5 min ago
-    prior_pin_ts = int(now_epoch - 60)  # 1 min ago — more recent
-
-    state = State()
-    state.last_vinyl = _locked_album()
-    state.last_shazam_match_unix_ts = shazam_ts
-    state.last_pin_unix_ts = prior_pin_ts
-    async def _drive():
-        req = _mk_request(state, {"release_id": 100, "track_position": "B3"})
-        with patch(
-            "nowplaying.control.pin_track.promotion.schedule_backfill_promotions",
-            new=AsyncMock(return_value=1),
-        ) as mock_backfill, patch(
-            "nowplaying.control.pin_track.time.time", return_value=now_epoch,
-        ):
-            resp = await control.pin_track(req)
-            await asyncio.sleep(0)
-        return resp, mock_backfill
-
-    resp, mock_backfill = _run(_drive())
-    assert resp.status == 200
-    assert mock_backfill.called
-    kwargs = mock_backfill.call_args.kwargs
-    assert kwargs["audible_edge_unix_ts"] == prior_pin_ts, (
-        f"boundary must anchor to PRIOR pin ts {prior_pin_ts}, "
-        f"got {kwargs['audible_edge_unix_ts']} (likely current pin's ts)"
-    )
-    # And state must STILL be updated to the new pin's ts for the next pin.
-    assert state.last_pin_unix_ts >= prior_pin_ts
-    assert state.last_pin_unix_ts == int(now_epoch)
-
-
-def test_pin_with_stale_first_miss_ts_falls_back_to_zero():
-    """If the first-miss timestamp is older than the max-age window, do not
-    use it — fall back to 0.0. Prevents stale state from poisoning a fresh
-    needle drop hours later."""
-    now_epoch = 1_700_000_000.0
-    state = State()
-    state.last_vinyl = _locked_album()
-    # 10 minutes ago — beyond the 300s max-age window
-    state.last_unmatched_after_match_unix_ts = int(now_epoch - 600)
-    req = _mk_request(state, {"release_id": 100, "track_position": "B3"})
-    with patch("nowplaying.control._shared.time.time", return_value=now_epoch):
-        resp = _run(control.pin_track(req))
-    assert resp.status == 200
-    assert state.user_track_pin["initial_track_position_s"] == 0.0
+    assert state.pick.track_position == "B3"
+    assert state.pick.duration_s == 540

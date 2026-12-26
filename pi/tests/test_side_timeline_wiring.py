@@ -409,6 +409,7 @@ async def test_retime_after_a_long_quiet_does_not_write_a_second_history_row(
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("play_db")
 async def test_next_track_pick_is_not_undone_by_the_old_prediction():
     from nowplaying.control.next import next_track
 

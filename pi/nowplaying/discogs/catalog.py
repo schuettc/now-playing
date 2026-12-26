@@ -210,7 +210,7 @@ def get_release(release_id: int) -> Optional[dict]:
                 for t in con.execute(
                     "SELECT position, side, title, duration_seconds, clean_title "
                     "FROM tracks WHERE release_id = ? AND is_suite_parent = 0 "
-                    "ORDER BY position",
+                    "ORDER BY rowid",  # playing order; by position, 10 comes before 2
                     (release_id,),
                 )
             ]

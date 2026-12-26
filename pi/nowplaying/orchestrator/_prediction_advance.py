@@ -52,7 +52,7 @@ def _parse_iso(value: str | None) -> datetime | None:
 def follow_match_on_timeline(
     state: "State", *, started_at: str | None, supplied_start: bool,
 ) -> str | None:
-    """Apply a match (Shazam, fingerprint, pin or a user's pick) that has
+    """Apply a match (Shazam, fingerprint or a user's pick) that has
     just been written to ``state.last_vinyl`` to the side timeline.
 
     A match on the timeline's current track leaves it alone, except that a
@@ -221,7 +221,15 @@ class _AdvanceMixin:
         skip the advance-by-one heuristic and pick the track whose
         track_position matches exactly. Falls back to today's heuristic
         if the target isn't found in the tracklist.
+
+        Refused while a picked track holds.
         """
+        if state.picked_track is not None:
+            log.info(
+                "predicted: refused (pick holds pos=%s)",
+                state.picked_track.track_position,
+            )
+            return False
         tracks = self._load_locked_tracks(state)
         if tracks is None:
             return False
@@ -253,8 +261,8 @@ class _AdvanceMixin:
         )
         published = self._anchor_and_publish(payload)
         # Stamp the predicted track's own start and length onto the prediction:
-        # the track guess, state-decay and a later pin's elapsed-aware TTL all
-        # measure the track on screen from these. The start is the one the
+        # the track guess and state-decay measure the track on screen from
+        # these. The start is the one the
         # publish settled on (the override, or the audible-edge back-date).
         # See docs/features/advance-on-shazam-quiet-records/.
         advanced["track_started_at"] = published.get("track_started_at")

@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 import recognize_proto
 
 from nowplaying import catalog as catalog_dispatch
-from nowplaying.orchestrator.pin import _confidence_for_remaining
+from nowplaying.orchestrator.hold import _confidence_for_remaining
 
 # Match methods that represent a *confirmed* now-playing track (not a guess).
 # When the payload's match_method is one of these, an attached guess is a

@@ -19,11 +19,7 @@ from nowplaying.orchestrator._first_miss import (
     mark_first_miss_after_match,
 )
 from nowplaying.orchestrator.advance import _compute_advance_elapsed_s
-from nowplaying.orchestrator.pin import (
-    _fingerprint_anchor_ttl_expired,
-    _pin_in_decay,
-    _pin_ttl_expired,
-)
+from nowplaying.orchestrator.hold import _fingerprint_anchor_ttl_expired
 from nowplaying.orchestrator.streaming_idle import (
     HEARTBEAT_INTERVAL_S,
     MAX_UNMATCHED_STREAK,
@@ -114,27 +110,14 @@ class _UnmatchedMixin:
     def _decide_suppress_advance(
         self, state: "State", now_mono: float,
     ) -> bool:
-        """Return True when an active pin or fingerprint anchor suppresses
-        predicted-advance and NEEDS_ID transitions.  Logs the reason.
+        """Return True when a picked track or a live fingerprint anchor
+        suppresses predicted-advance and NEEDS_ID transitions.  Logs the
+        reason. A picked track holds to its last second.
         """
-        pin = state.user_track_pin
-        # A manual lock is authoritative but scaling: it hard-suppresses advance
-        # only during its confident hold. Once it enters the final
-        # LOCK_DECAY_WINDOW_S (approaching the expected track end) suppression
-        # lifts so predicted-advance can fire as the track really ends — the
-        # lock's confidence decays rather than ending on a cliff.
-        if (
-            pin is not None
-            and not _pin_ttl_expired(pin, now_mono)
-            and not _pin_in_decay(pin, now_mono)
-        ):
+        if self._pick_still_holds() and state.picked_track is not None:
             log.info(
-                "predicted: suppressed advance (pin active "
-                "release=%s pos=%s title=%r streak=%d)",
-                pin.get("release_id"),
-                pin.get("track_position"),
-                (state.last_vinyl or {}).get("title"),
-                state.unmatched_streak,
+                "predicted: suppressed advance (pick holds pos=%s streak=%d)",
+                state.picked_track.track_position, state.unmatched_streak,
             )
             return True
         anchor = state.fingerprint_anchor
@@ -217,13 +200,9 @@ class _UnmatchedMixin:
 
     def _decide_post_skip(self, state: "State") -> bool:
         """Return True (and log) when we're already in NEEDS_ID and the streak
-        is still climbing with no expired pin — caller should return without
-        re-publishing.
-
-        Returns False when the pin just expired at a high streak (caller should
-        fall through to _publish_needs_id so the kiosk can update).
+        is still climbing — caller should return without re-publishing.
         """
-        if state.unmatched_streak > NEEDS_ID_STREAK and state.user_track_pin is None:
+        if state.unmatched_streak > NEEDS_ID_STREAK:
             # Already transitioned to NEEDS_ID at streak == NEEDS_ID_STREAK.
             log.info(
                 "music-level unmatched: streak=%d (still in NEEDS_ID)",
@@ -247,8 +226,8 @@ class _UnmatchedMixin:
             )
             return
         now_mono = asyncio.get_running_loop().time()
-        # Active pin or fingerprint anchor suppresses advance and NEEDS_ID
-        # transitions until the guard expires or a positive recognition fires.
+        # A picked track or a fingerprint anchor suppresses advance and
+        # NEEDS_ID transitions until it ends.
         if self._decide_suppress_advance(state, now_mono):
             return
         # Tracklist-aware advancement: re-publish if prediction already set,
@@ -268,8 +247,7 @@ class _UnmatchedMixin:
             pass
         elif self._decide_post_skip(state):
             return
-        # Transition: streak just hit NEEDS_ID_STREAK (or pin just expired at
-        # a higher streak) — publish a listening/needs-id payload.
+        # Transition: streak just hit NEEDS_ID_STREAK — publish a listening/needs-id payload.
         await self._publish_needs_id(audio_source_label, level_db)
 
     async def _seed_prediction_from_last_vinyl(
@@ -323,8 +301,8 @@ class _UnmatchedMixin:
     ) -> None:
         """Publish the NEEDS_ID transition payload so the kiosk's /identify
         page becomes the way to manually resolve the unidentified track.
-        Drops any active idle timer, clears the user pin (it's been
-        invalidated by the unmatched run).
+        Drops any active idle timer. Does nothing while a pick holds: not
+        recognizing what the user named says nothing against it.
 
         For airplay/streaming sources the Sonos listener is authoritative —
         a cascade miss is expected (speaker bleed) and must never overwrite
@@ -346,12 +324,15 @@ class _UnmatchedMixin:
         bcast = self.bcast
         # Cascade-derived NEEDS_ID must never overwrite Sonos-authoritative
         # metadata for streaming/AirPlay sources. Guard fires before any
-        # mutation so pin/idle state is preserved.
+        # mutation so the idle state is preserved.
         if state.sonos_source in ("airplay", "streaming"):
             log.info(
                 "cascade publish suppressed: sonos_source=%s (needs_id)",
                 state.sonos_source,
             )
+            return
+        if state.pick is not None:
+            log.info("needs-id suppressed: a pick holds")
             return
         # Route through predicted-advance when a pending LLM track-guess
         # exists — kiosk renders BEST GUESS card instead of bare needs-id.
@@ -379,14 +360,9 @@ class _UnmatchedMixin:
         if state.idle_task is not None and not state.idle_task.done():
             state.idle_task.cancel()
             state.idle_task = None
-        if state.user_track_pin is not None:
-            log.info("pin released: reason=needs_id")
-        state.user_track_pin = None
-        state.pin_different_track_streak = 0
         state.fingerprint_anchor = None
         state.last_vinyl_confidence_set_at = None
         state.last_shazam_match_unix_ts = None
-        state.last_pin_unix_ts = None
         clear_first_miss_after_match(state)
         # Route through _anchor_and_publish so any pending track-guess
         # (set on the Shazam-miss + fingerprint-miss path) is attached to

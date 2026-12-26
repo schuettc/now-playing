@@ -1,9 +1,10 @@
-"""A source change ends the vinyl session: nothing recognised, pinned or
+"""A source change ends the vinyl session: nothing recognised, picked or
 predicted under one source may be applied to the next.
 """
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime, timezone
 from unittest import mock
 
 from nowplaying.main import Orchestrator, State
@@ -40,18 +41,15 @@ def _dispatch(orch: Orchestrator, ev: dict) -> None:
         _run(orch.on_sonos_event(ev))
 
 
-def test_vinyl_to_airplay_drops_pin_anchor_and_prediction():
+def test_vinyl_to_airplay_drops_anchor_and_prediction():
     state = State()
     state.sonos_source = "vinyl"
     state.last_vinyl = {
         "source": "vinyl", "title": "Pitiful", "release_id": 1,
         "track_position": "A2", "side": "A",
     }
-    state.user_track_pin = {
-        "release_id": 1, "track_position": "A2",
-        "monotonic_ts": 1.0, "duration_seconds": None,
-    }
-    state.pin_different_track_streak = 1
+    state.song_began_at = datetime.now(timezone.utc)
+    state.quiet_reported = True
     state.fingerprint_anchor = {"release_id": 1, "track_position": "A2"}
     state.predicted_position = {"release_id": 1, "track_position": "A3"}
     state.unmatched_streak = 3
@@ -61,8 +59,8 @@ def test_vinyl_to_airplay_drops_pin_anchor_and_prediction():
 
     _dispatch(orch, _event("airplay"))
 
-    assert state.user_track_pin is None
-    assert state.pin_different_track_streak == 0
+    assert state.song_began_at is None
+    assert state.quiet_reported is False
     assert state.fingerprint_anchor is None
     assert state.predicted_position is None
     assert state.unmatched_streak == 0
