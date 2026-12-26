@@ -15,7 +15,7 @@ node .agents/skills/verify-now-playing/drives/find-a-record.mjs; echo "exit $?"
 | Type `lanterns harbor` | `getByRole('textbox', { name: 'Search' })` | One record, `Harbor Lights`. |
 | Tap Done | `getByRole('button', { name: 'Done', exact: true })` | The keyboard goes away. |
 | Tap the record | `getByRole('button', { name: /Harbor Lights.*The Paper Lanterns/ }).last()` | It opens with every track of both sides. |
-| Tap B2 | `getByRole('button', { name: 'B2 Harbor Lights' })` | "Set as playing · B2", then `/` after 1.5 seconds with "Harbor Lights" on side B. |
+| Tap B2 | `getByRole('button', { name: 'B2 Harbor Lights' })` | "Set as playing · B2", then `/` after 1.5 seconds with "Harbor Lights" on side B, and the card "You picked this" with Undo. |
 
 ## Gotchas
 
@@ -24,3 +24,4 @@ node .agents/skills/verify-now-playing/drives/find-a-record.mjs; echo "exit $?"
 - The page says "Connecting…" until something has been published. The needle-down steps do that.
 - Every word must match the artist, title, catalogue number or a track title. Fewer than two characters finds nothing.
 - Tapping a recent play opens `/lookup?release=<id>`, a different list with `tappable-row-<position>` rows. A play on no owned record fills the search instead.
+- Only what a record plays can be set. With another source playing, a pick is refused with "only while a record is playing": in a toast under the results, or at the top right of the list a recent play opens.

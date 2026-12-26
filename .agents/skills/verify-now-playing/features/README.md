@@ -2,9 +2,9 @@
 
 | Area | File | Proved on |
 |---|---|---|
-| The Pi's screen (`/`): what is playing, picking a track, "Something wrong?" | [pi-screen.md](pi-screen.md) | `b3b597f` |
-| Finding a record (`/identify`): search and pick | [find-a-record.md](find-a-record.md) | `b3b597f` |
-| The dashboard (`/dashboard`): recent plays and the counts | [dashboard.md](dashboard.md) | `b3b597f` |
+| The Pi's screen (`/`): what is playing, picking a track, "Something wrong?" | [pi-screen.md](pi-screen.md) | `9e128b7` |
+| Finding a record (`/identify`): search and pick | [find-a-record.md](find-a-record.md) | `9e128b7` |
+| The dashboard (`/dashboard`): recent plays and the counts | [dashboard.md](dashboard.md) | `9e128b7` |
 
 Not mapped: `/wrapped`, the art picker, AirPlay's screen, the idle clock.
 
@@ -14,7 +14,7 @@ Every area starts from empty as [SKILL.md](../SKILL.md) says, with its own `RUN`
 
 - 101 `Harbor Lights` by The Paper Lanterns, two sides. A3 `Low Tide` has no length.
 - 102 `Short Songs` by Tin Orchard, two sides of 40 to 50 second tracks.
-- 103 `Collected Singles` by The Paper Lanterns. `Night Ferry` is on it and on 101.
+- 103 `Collected Singles` by The Paper Lanterns. `Night Ferry` is on it and on 101; B3 has a title of three lines.
 - Twelve past plays: 102 side A 20 days ago, 101 side B 10 days ago, 101 side A 3 days ago, and two AirPlay tracks on no owned record 2 days ago.
 
 ## Conventions

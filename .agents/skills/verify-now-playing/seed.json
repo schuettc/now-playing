@@ -7,7 +7,8 @@
      "tracks": [["A1", "Kettle", 45], ["A2", "Doorbell", 40], ["A3", "Stairs", 50],
                 ["B1", "Window", 45], ["B2", "Attic", 40]]},
     {"id": 103, "artist": "The Paper Lanterns", "title": "Collected Singles", "year": 1979, "label": "Example Records", "catno": "EX-103",
-     "tracks": [["A1", "Green Coat", 160], ["A2", "Night Ferry", 205], ["B1", "Winter Market", 190], ["B2", "Signal Hill", 171]]}
+     "tracks": [["A1", "Green Coat", 160], ["A2", "Night Ferry", 205], ["B1", "Winter Market", 190], ["B2", "Signal Hill", 171],
+                ["B3", "Letters From the Winter Market", 150]]}
   ],
   "sessions": [
     {"days_ago": 20, "release_id": 102, "artist": "Tin Orchard", "album": "Short Songs", "source": "vinyl", "match_method": "shazam",

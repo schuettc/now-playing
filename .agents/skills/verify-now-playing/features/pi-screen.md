@@ -1,6 +1,6 @@
 # The Pi's screen
 
-What is playing, full screen on the Pi's display at `/`. A person corrects it by tapping a track in the list on the right, or the pill at the top right, "Something wrong?".
+What is playing, full screen on the Pi's display at `/`. A person corrects it by tapping a track in the list on the right, or the pill at the top right, "Something wrong?", and takes that back with Undo in the card at the bottom left.
 
 Route: `replay`. Run with `RUN=/tmp/verify-now-playing/pi-screen`:
 
@@ -8,24 +8,30 @@ Route: `replay`. Run with `RUN=/tmp/verify-now-playing/pi-screen`:
 node .agents/skills/verify-now-playing/drives/pi-screen.mjs; echo "exit $?"
 ```
 
+It takes about a minute and a half. At each card it checks that the card ends level with the cover and that every button is 44px high and can be hit, and at the end that the browser logged no error.
+
 | Step | Selector | What a person sees |
 |---|---|---|
 | Open `/` | text `Matching against your collection…` | "Listening" and a turning record. |
-| Match `Night Ferry` | `h1`; pill `getByRole('button', { name: 'Something wrong?' })` | Title, artist and album; side A with A1 lit; pill "VINYL, Shazam · matched" (`data-state="confirmed-shazam"`). |
-| Tap A2 | `getByTestId('tappable-row-A2')`; lit row has `data-row-state="current"` | "Salt and Rope" with A2 lit; pill "JUST CONFIRMED, learning…" (`user-pinned`). The API says `match_method: user-identified`. |
-| Match `Night Ferry` again | | Still A2. |
-| Match `Salt and Rope` | | Still A2. |
-| Tap the pill | `getByTestId('something-wrong-picker')`, rows `something-wrong-row-<kind>` | A sheet: Wrong track, Wrong album, Wrong song entirely, Change album art. |
-| Tap "Wrong track" | `something-wrong-row-wrong-track` | The search page at `/lookup?from=admin&scope=track` with this record open, both sides listed. |
-| Tap A3 | `getByRole('button', { name: 'A3 Low Tide' })` | "Set as playing · A3", then `/` after 1.5 seconds with "Low Tide" as the title and no length in the list. The lit row is still A2: see the known fault below. |
+| Match `Night Ferry` | `h1`; pill `getByRole('button', { name: 'Something wrong?' })` | Title, artist and album; side A with A1 lit; pill "Shazam · matched" (`data-state="confirmed-shazam"`). No card. |
+| Tap A3 | `getByTestId('tappable-row-A3')`; the lit row has `data-row-state="current"`; `getByTestId('correction-card')` with `data-card="picked"` | "Low Tide", A3 lit with a purple dot, pill "Picked by you", card "You picked this" with Undo. |
+| Match `Night Ferry` twice | | Still A3. |
+| Tap Undo | `data-card="undone"` | "Night Ferry" is back; "Undone" for ten seconds, then no card. |
+| Tap A2, then the pill, then "Wrong track" | `getByTestId('something-wrong-picker')`, rows `something-wrong-row-<kind>` | A sheet: Wrong track, Wrong song entirely, Change album art. Then the search page at `/lookup?from=admin&scope=track` with this record open. |
+| Tap A3 there | `getByRole('button', { name: 'A3 Low Tide' })` | "Set as playing · A3", then `/` after 1.5 seconds with "Low Tide". Only A3 is lit. |
+| Tap Undo twice | | "Salt and Rope", then "Night Ferry". |
+| Match `Night Ferry`, then "Wrong album", then `Collected Singles` | `something-wrong-row-wrong-album`; `getByTestId('alternates-modal')` | The same song on the other record; card "You picked this record". |
+| Match its B3 | | A title of three lines; the card has not moved. |
+| Tap Undo, match `Kettle` three seconds from its end, then a miss | `getByTestId('guess-confirm-card')` | "Doorbell" in italics with "Best guess". No other card. |
+| Tap "Yes, that's Doorbell" | | Card "You picked this". |
+| Match `Attic` near its end | `data-card="out-of-date"` | Within about ten seconds: "May be out of date", pill "Last matched 1 min ago", an amber dot in the list. The minutes go up by themselves. |
+| Tap "What's playing?" | | The search page with this record open. |
 
 ## Gotchas
 
-- A tap in the list posts `/api/pin-track`; a pick on the search page posts `/api/identify`.
-- During a pick's hold, matches of another track of the same record are ignored until the third in a row, counting any other track, moves the screen. The count needed drops to two and then one as the hold runs out. A match on another record moves it at once.
-- A track with no length has no end to hold to: its pick lasts until other matches or a gap end it.
-- "JUST CONFIRMED" is the browser's own, for 50 seconds after a tap in the list in that browser. After a reload, on a second screen, or after a pick on the search page, the same pick shows "Fingerprint · remembered". Check `/api/now-playing` for what the app holds.
-- Known fault on `b3b597f`: for those 50 seconds the list keeps the tapped row lit even when a later pick on the search page changed the track. The last screenshot shows it: the title is "Low Tide", the lit row is A2.
-- A pick keeps the other records listed for the match before it, so "Wrong album" can offer a record that does not have the picked track. That is why the row shows above for A2.
+- What ends a pick is in `docs/ARCHITECTURE.md`. Nothing fed in the first twelve seconds after a pick counts against it.
+- When a song's listed length is up, "May be out of date" can show for the seconds until the next clip is matched or the next track is guessed.
+- A match on a record keeps the other records it is on for "Wrong album"; a pick has none, so the row is missing while a pick holds.
 - A pick by itself writes no history row; the next match, or predicted track, does.
-- The art is always "NO ART" here.
+- The art is always "NO ART" here. To see covers, put `<release id>.jpg` files in `pi/data/art/musicbrainz/` after the start.
+- Known fault: `/cursor-light.svg` answers 404, so the light mouse pointer never shows. The drive leaves it out of the browser's errors.

@@ -27,5 +27,6 @@ await drive('find-a-record', '/', async (page, shot) => {
   await page.getByRole('heading', { level: 1, name: 'Harbor Lights', exact: true }).waitFor();
   const now = await onScreen();
   assert.deepEqual([now.release_id, now.track_position, now.match_method], [101, 'B2', 'user-identified']);
+  await page.locator('[data-card="picked"]').waitFor();
   await shot('playing');
 });

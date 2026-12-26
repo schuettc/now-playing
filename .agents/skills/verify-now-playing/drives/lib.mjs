@@ -30,6 +30,14 @@ export const onScreen = async () => (await get('/api/now-playing')).payload;
 export async function drive(name, path, fn) {
   const browser = await chromium.launch();
   const page = await browser.newPage({ viewport: { width: 1920, height: 1080 } });
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(String(e)));
+  page.on('console', (m) => {
+    // Made-up records have no covers. The cursor file is a known fault: the
+    // app doesn't serve it.
+    const { url } = m.location();
+    if (m.type() === 'error' && !/\/art\/|\/cursor-light\.svg$/.test(url)) errors.push(`${m.text()} ${url}`);
+  });
   let n = 0;
   const shot = async (what) => {
     await page.waitForTimeout(700);
@@ -40,10 +48,22 @@ export async function drive(name, path, fn) {
   try {
     await page.goto(base + path);
     await fn(page, shot);
+    assert.deepEqual(errors, []);
   } catch (e) {
     await page.screenshot({ path: `${RUN}/${name}-failed.png` });
     throw e;
   } finally {
     await browser.close();
   }
+}
+
+/** Every button on the page can be hit: 44px high or more, on the screen,
+ *  and nothing else at its centre. */
+export async function buttonsCanBeHit(page) {
+  const bad = await page.evaluate(() => [...document.querySelectorAll('button')].flatMap((b) => {
+    const r = b.getBoundingClientRect();
+    const at = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+    return r.height >= 44 && b.contains(at) ? [] : [`${b.innerText} ${Math.round(r.height)}px, at its centre ${at?.outerHTML.slice(0, 80)}`];
+  }));
+  assert.deepEqual(bad, []);
 }

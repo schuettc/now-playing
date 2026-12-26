@@ -16,7 +16,7 @@ Areas and what they were proved on: [features/README.md](features/README.md).
 | `replay` | `replay.py`: the real app, routes, `Orchestrator`, `State`, capture event reader, recognizer cascade and databases, fed scripted steps. | What a match, a miss, a gap, a Sonos event or a pick does to the screen, the API and the history. |
 | `real` | The deployed Pi, read-only: see below. | That a change works with a real record, real Shazam answers and real timing. |
 
-Not covered by `replay`: the fingerprint cascade and the LLM decisions (both forced off, and a deployed Pi may have both on: look for `features: fingerprint=... llm=...` in its log), Shazam's own accuracy, the capture process and its levels, Sonos discovery, polling and queues, cover art, Wikipedia and Last.fm. A change to how a pick is held also needs the `real` route, because a fingerprint match can move the screen too.
+Not covered by `replay`: the fingerprint cascade and the LLM decisions (both forced off, and a deployed Pi may have both on: look for `features: fingerprint=... llm=...` in its log), Shazam's own accuracy, the capture process and its levels, Sonos discovery, polling and queues, cover art, Wikipedia and Last.fm. A change to how a pick is held also needs the `real` route, because a fingerprint match asks the pick too.
 
 ## Set up once per checkout
 
@@ -91,7 +91,9 @@ sleep 1; tail -1 "$RUN/replay.out"
 Time is real. `--speed` shortens only `wait`. Track ends, how long a pick holds, the 45-second and 120-second timers and the 60-second history window use the clock, and nothing here can hurry them. Two ways to wait less:
 
 - Match near the end: `"offset": 42` on the 45-second `Kettle` (record 102) reaches its listed end in three seconds; the next miss then moves on to `Doorbell`.
-- Use record 102, `Short Songs`, whose tracks are 40 to 50 seconds. A pick still holds at least 30.
+- Use record 102, `Short Songs`, whose tracks are 40 to 50 seconds.
+
+A match counts against a pick only when its whole clip was recorded after it, so for twelve seconds after a pick nothing fed can end it.
 
 The Pi takes a clip about every 15 seconds. Steps fed faster are fine for order, not for anything measured in seconds. The Shazam rate limiter is the real one: more than 60 clips in two minutes stops all matches for five minutes.
 
