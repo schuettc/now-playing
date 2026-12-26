@@ -348,6 +348,8 @@ Undo marks the correction undone, puts back the earlier pick or none, deletes th
 
 A fix of past plays is one correction for all of them, written together or not at all, with the names a pick of that track shows. It also deletes the fingerprints learned from the picks those plays were saved under; undoing the fix doesn't bring them back. A fix stands when the pick under it is undone later.
 
+`GET /api/release/<id>/tracklist` and the search answer with the tracks that can be picked, in the order Discogs lists them. A suite's own title is not one of them, but the search still finds its record by it.
+
 ## Missing lengths — `pi/nowplaying/discogs/lengths.py`
 
 When a Discogs record with a missing track length comes on or is picked, MusicBrainz is asked in the background and what it finds is saved to `discogs.sqlite`. An edition is believed only when at least three quarters of the lengths both list agree within 5 seconds; when the record lists none, only when all titles match in order. An answer, also an empty one, is remembered for 30 days in `length_lookups(release_id, at)`; a request with no answer is not. A saved length is never replaced.
@@ -376,7 +378,7 @@ SQLite-backed play log. Coalesces same-track heartbeats into one row.
 | `source`, `started_at`, `ended_at` | From its first and last play. |
 | `can_fix` | The source is `vinyl`. |
 | `removed` | The song was removed. |
-| `was`, `partly_was` | The saved title it was changed from: `was` when every play was, `partly_was` when only some were. |
+| `was`, `partly_was` | The title it was changed from: `was` when every play was, `partly_was` when only some were. Several are all named, in the order they were played: "Kettle and Doorbell". |
 | `fix_id` | The newest correction of it that `POST /api/undo` can take back. |
 
 `pi/nowplaying/static/dashboard.html` shows them at `/dashboard`: one plain page, no build step, no library.

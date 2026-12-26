@@ -40,6 +40,18 @@ def records(tmp_path, monkeypatch):
                 (102, "Tin Orchard", "Short Songs", 1981),
                 (104, "Fix Test Twins", "Twins", 1990),
                 (105, "Fix Test Twins", "Twins", 1995),
+                (106, "Another Band", "Opus", 2004),
+                (107, "Brass Band", "Marches", 1970),
+            ],
+        )
+        c.executemany(
+            "INSERT INTO tracks (release_id, position, side, title, is_suite_parent)"
+            " VALUES (?, ?, ?, ?, ?)",
+            [
+                (106, "D1", "D", "Homecoming", 1),
+                (106, "D1. I", "D", "The Return", 0),
+                (106, "D1. II", "D", "East Street", 0),
+                (107, "A1", "A", "Homecoming", 0),
             ],
         )
         c.executemany(
@@ -225,3 +237,13 @@ async def test_tracks_are_listed_as_discogs_lists_them(pi):
         if r["release_id"] == 104
     ]
     assert [t["position"] for t in found["tracks"]] == want
+
+
+async def test_a_suites_own_title_finds_its_record_but_is_no_track_to_pick(pi):
+    movements = ["D1. I", "D1. II"]
+    tracks = (await get(pi, "/api/release/106/tracklist"))["tracks"]
+    assert [t["position"] for t in tracks] == movements
+    # It counts for the ranking as a track's title does: equal, so by artist.
+    found = (await get(pi, "/api/collection/search?q=homecoming"))["items"]
+    assert [r["release_id"] for r in found] == [106, 107]
+    assert [t["position"] for t in found[0]["tracks"]] == movements
