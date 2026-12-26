@@ -186,7 +186,7 @@ Pure rules, tested in `pi/tests/test_pick_rules.py`; their use is tested in `pi/
 
 Only clips that began after the pick count. A match on another release whose title is on the picked record counts as that track of the picked record. While a picked track holds there is no prediction, guess, NEEDS_ID or state decay.
 
-A pick of only the record holds until the record stops, the user corrects it, or a reported quiet is followed by two matches in a row on another record. Its tracks are followed as usual.
+A pick of only the record holds until the record stops, the user corrects it, or a reported quiet is followed by two matches in a row on another record. Its tracks are followed as usual. It names only the song it was picked on (`Pick.picked_on`): plays of songs heard after that are the Pi's own recognitions, are not saved under the pick, and keep their names when it is undone.
 
 ### Idle timer — `orchestrator/_prediction_shazam_gate.py` — `_idle_after_delay`
 

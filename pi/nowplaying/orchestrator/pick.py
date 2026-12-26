@@ -27,11 +27,26 @@ class Pick:
     picked_at: datetime
     started_at: datetime  # when this song started
     duration_s: float | None
+    # With only the record picked: the track that stayed on screen, until
+    # another one plays.
+    picked_on: str | None = None
     quiet_since: bool = False  # a reported quiet came after the pick
     # The track heard last that isn't the picked one, and how many matches
     # in a row named it. A track with no position goes by its title.
     run_track: tuple[int | None, str | None] | None = None
     run: int = 0
+
+
+def names_play(pick: Pick, position: str | None) -> bool:
+    """True when a play of ``position`` is what the pick says it is, and is
+    to be taken back with it. A picked record names only the song it was
+    picked on; what the Pi hears after that is its own recognition. Called
+    for each play in turn: another track is the end of that song."""
+    if pick.track_position is not None:
+        return True
+    if position != pick.picked_on:
+        pick.picked_on = None
+    return pick.picked_on is not None
 
 
 def _key(position: str | None) -> str:

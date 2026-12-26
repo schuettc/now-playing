@@ -403,6 +403,7 @@ def _set_pick(
     state.replace_pick(Pick(
         correction_id=correction_id, release_id=rid, track_position=pos,
         picked_at=now, started_at=started_at, duration_s=duration_s,
+        picked_on=None if pos else state.last_vinyl.get("track_position"),
     ))
     if pos is not None:
         # A pick is a recognition: a later pick on this side must not take

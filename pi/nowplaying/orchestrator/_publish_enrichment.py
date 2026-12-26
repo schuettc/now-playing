@@ -24,6 +24,7 @@ from nowplaying.orchestrator.streaming_idle import (
     RECOGNITION_LEAD_S,
     _evaluate_sticky_idle,
 )
+from nowplaying.orchestrator.pick import names_play
 from nowplaying.orchestrator.prediction import enrich_guess_contract
 
 log = logging.getLogger("nowplaying.main")
@@ -204,11 +205,14 @@ class PublishEnrichmentMixin:
             self.state.guess_made = (key, datetime.now(timezone.utc))
 
     def _attach_pick(self, payload: dict) -> None:
-        """Say which pick a vinyl payload is shown under, so its play is
+        """Say which pick names the song of a vinyl payload, so its play is
         saved under it. A payload built from an earlier one may carry a pick
         that is over."""
         pick = self.state.pick
-        if pick is None or payload.get("source") != "vinyl":
+        if (
+            pick is None or payload.get("source") != "vinyl"
+            or not names_play(pick, payload.get("track_position"))
+        ):
             payload.pop("pick", None)
             return
         payload["pick"] = {

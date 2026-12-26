@@ -268,6 +268,52 @@ async def test_the_plays_of_two_undone_picks_go_back_to_the_start():
             assert {r["title"] for r in queries.recent()} == {"Till My Head Falls Off"}
 
 
+def _saved(pi) -> list[tuple]:
+    _save_plays(pi)
+    with histdb._conn() as conn:
+        return [tuple(r) for r in conn.execute(
+            "SELECT release_id, title FROM plays_fixed WHERE removed = 0 ORDER BY id",
+        )]
+
+
+async def test_undoing_a_record_leaves_later_songs_as_they_were_heard():
+    with _pi() as pi:
+        await pi.shazam("9", rid=OTHER_RID)
+        cid = await pi.record()  # which has no such title
+        await pi.shazam("A1")
+        await pi.shazam("A2")
+        heard = [(OTHER_RID, "Other"), (RID, "S-E-X-X-Y"), (RID, "Till My Head Falls Off")]
+        assert _saved(pi) == heard
+        await pi.undo(cid)
+        assert _saved(pi) == heard
+
+
+async def test_undoing_a_record_picked_with_nothing_named_keeps_what_was_heard():
+    with _pi() as pi:
+        await pi.record()
+        await pi.shazam("A1")
+        _save_plays(pi)
+        await pi.undo()
+        assert _saved(pi) == [(RID, "S-E-X-X-Y")]
+
+
+async def test_undoing_a_record_puts_the_song_it_was_picked_on_back():
+    with _pi() as pi:
+        await pi.shazam("5", rid=OTHER_RID)
+        cid = await pi.record()  # Metal Detector stays on screen, as A5
+        await pi.miss()
+        await pi.shazam("5", rid=OTHER_RID)
+        assert _saved(pi) == [(OTHER_RID, "Metal Detector"), (RID, "Metal Detector")]
+        await pi.shazam("A2")
+        await pi.shazam("A5")  # played again later
+        _save_plays(pi)
+        await pi.undo(cid)
+        assert _saved(pi) == [
+            (OTHER_RID, "Metal Detector"), (OTHER_RID, "Metal Detector"),
+            (RID, "Till My Head Falls Off"), (RID, "Metal Detector"),
+        ]
+
+
 async def test_a_clip_being_saved_when_undo_arrives_leaves_nothing(learned):
     with _pi() as pi:
         pi.fp_db = learned
