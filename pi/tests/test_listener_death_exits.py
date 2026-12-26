@@ -21,6 +21,7 @@ def _patched_main(run_listener):
     orch.on_sonos_event = mock.AsyncMock()
     orch.sonos_repoll_loop = mock.AsyncMock()
     orch.hygiene_loop = mock.AsyncMock()
+    orch.feed_loop = mock.AsyncMock()
     runner = mock.MagicMock()
     runner.cleanup = mock.AsyncMock()
 

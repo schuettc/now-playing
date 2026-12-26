@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
 from typing import Any
 
 from aiohttp import WSMsgType, web
@@ -15,7 +16,7 @@ from nowplaying.api._paths import log
 # changed.  Comparing only these fields means a Sonos resubscribe that
 # re-asserts an identical {state, source, title=None, ...} is correctly
 # identified as redundant and suppressed.  ``queue`` is compared separately
-# (see Broadcaster.publish): a changed queue is sent, but is not a new play.
+# with SENT_AGAIN_FIELDS: a changed queue is sent, but is not a new play.
 PUBLISH_CONTENT_FIELDS: tuple[str, ...] = (
     "state",
     "source",
@@ -28,6 +29,13 @@ PUBLISH_CONTENT_FIELDS: tuple[str, ...] = (
     "album",
     "guess",
     "predicted",
+)
+
+# What is sent again when it changes although the play is the same: the lists,
+# and what the view works out (see api/feed.py).
+SENT_AGAIN_FIELDS: tuple[str, ...] = (
+    "queue", "tracklist", "certainty", "pick", "last_recognized_at",
+    "out_of_date", "guess",
 )
 
 # match_method values that indicate real track recognition has occurred.
@@ -114,24 +122,40 @@ def _payloads_are_redundant(
 
 
 class Broadcaster:
-    """Fan-out of NowPlaying payloads to connected WebSocket clients."""
+    """Fan-out of NowPlaying payloads to connected WebSocket clients.
 
-    def __init__(self) -> None:
+    ``view`` turns the last published payload into what clients get, at the
+    moment they get it; without one they get the payload.
+    """
+
+    def __init__(
+        self, view: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
+    ) -> None:
+        self.view = view or dict
         self._clients: set[web.WebSocketResponse] = set()
         self._last: dict[str, Any] | None = None
+        self._sent: dict[str, Any] | None = None  # the view last sent
         self._lock = asyncio.Lock()
+        # Held for the whole of a send, so that no client ends on an older
+        # one: publishes and refreshes come from different tasks.
+        self._sending = asyncio.Lock()
 
     @property
     def last(self) -> dict[str, Any] | None:
-        """The payload on screen. Not to be changed."""
+        """The payload last published. Not to be changed."""
         return self._last
 
+    def current(self) -> dict[str, Any] | None:
+        """What a client is to be shown now."""
+        return None if self._last is None else self.view(self._last)
+
     async def add(self, ws: web.WebSocketResponse) -> None:
-        async with self._lock:
-            self._clients.add(ws)
-            last = self._last
-        if last is not None:
-            await ws.send_json({"type": "now_playing", "payload": last})
+        async with self._sending:
+            async with self._lock:
+                self._clients.add(ws)
+            shown = self.current()
+            if shown is not None:
+                await ws.send_json({"type": "now_playing", "payload": shown})
 
     async def remove(self, ws: web.WebSocketResponse) -> None:
         async with self._lock:
@@ -143,19 +167,15 @@ class Broadcaster:
         the verdict to decide whether the play is a new one or a
         continuation (see history.record_play's extend_only).
 
-        A content-identical payload is not sent, unless its ``queue`` or
-        ``tracklist`` differs: that one is sent so Up Next and the track
-        lengths stay current, and still returns False because the play is
-        the same."""
-        async with self._lock:
-            prev = self._last
-            redundant, reason = _payloads_are_redundant(prev, payload)
-            list_changed = (
-                reason == "content-identical"
-                and prev is not None
-                and any(prev.get(f) != payload.get(f) for f in ("queue", "tracklist"))
-            )
-            if redundant and not list_changed:
+        A content-identical payload is sent only when one of
+        ``SENT_AGAIN_FIELDS`` differs, and still returns False because the
+        play is the same."""
+        async with self._sending:
+            redundant, reason = _payloads_are_redundant(self._last, payload)
+            view = self.view(payload)
+            if redundant and not (
+                reason == "content-identical" and self._differs(view)
+            ):
                 log.info(
                     "publish: redundant (skipped) reason=%s source=%s title=%r",
                     reason,
@@ -165,19 +185,39 @@ class Broadcaster:
                 return False
             # Why: snapshot the payload so later in-place mutations by callers
             # (the orchestrator publishes state.last_vinyl by reference) don't
-            # retroactively change our notion of "last published" and make the next publish look redundant.
+            # retroactively change our notion of "last published" and make the
+            # next publish look redundant.
             self._last = dict(payload)
-            clients = list(self._clients)
-        log.info(
-            "publish: clients=%d source=%s title=%r release_id=%s",
-            len(clients),
-            payload.get("source"),
-            payload.get("title"),
-            payload.get("release_id"),
-        )
-        if not clients:
+            log.info(
+                "publish: clients=%d source=%s title=%r release_id=%s",
+                len(self._clients),
+                payload.get("source"),
+                payload.get("title"),
+                payload.get("release_id"),
+            )
+            await self._send(view)
             return not redundant
-        msg = {"type": "now_playing", "payload": payload}
+
+    async def refresh(self) -> bool:
+        """Send again when what clients are to be shown has changed with no
+        publish: a guess has run out, or the screen may be out of date by
+        now. Returns whether it was sent."""
+        async with self._sending:
+            view = self.current()
+            if view is None or not self._differs(view):
+                return False
+            await self._send(view)
+            return True
+
+    def _differs(self, view: dict[str, Any]) -> bool:
+        sent = self._sent or {}
+        return any(sent.get(f) != view.get(f) for f in SENT_AGAIN_FIELDS)
+
+    async def _send(self, view: dict[str, Any]) -> None:
+        self._sent = view
+        async with self._lock:
+            clients = list(self._clients)
+        msg = {"type": "now_playing", "payload": view}
         dead: list[web.WebSocketResponse] = []
         for ws in clients:
             if ws.closed:
@@ -193,7 +233,6 @@ class Broadcaster:
             async with self._lock:
                 for ws in dead:
                     self._clients.discard(ws)
-        return not redundant
 
 
 async def ws_handler(request: web.Request) -> web.WebSocketResponse:

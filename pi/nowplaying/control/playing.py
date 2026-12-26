@@ -271,7 +271,9 @@ async def say_playing(request: web.Request) -> web.Response:
         said = await _pick_record(state, bcast, rel, rid)
     if isinstance(said, web.Response):
         return said
-    if not refused:
+    if refused:
+        await bcast.refresh()
+    else:
         await bcast.publish(state.last_vinyl)
         _maybe_schedule_art_fetch(rid, state.last_vinyl)
     return web.json_response({"ok": True, "correction_id": said})

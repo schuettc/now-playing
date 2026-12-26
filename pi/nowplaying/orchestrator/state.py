@@ -94,6 +94,7 @@ class Aside(_Corrected):
     song_began_at: datetime | None
     track_started_at: str | None
     undo_stack: list[Before]
+    last_recognized: tuple | None
     last_published_identity: tuple
     tracks_seen_since_audible_edge: set[str]
 
@@ -125,6 +126,7 @@ class State(_Corrected):  # skylos: ignore SKY-Q501 — State is intentionally t
         self.last_shazam_match_unix_ts = None
         self.last_shazam_match_offset_s = None
         self.last_shazam_match_position = None
+        self.last_recognized = None
         self.last_unmatched_after_match_unix_ts = None
         self.pending_shazam_only.clear()
         self.unmatched_streak = 0
@@ -223,7 +225,7 @@ class State(_Corrected):  # skylos: ignore SKY-Q501 — State is intentionally t
             track_started_at=self.track_started_at,
             last_published_identity=self.last_published_identity,
             tracks_seen_since_audible_edge=set(self.tracks_seen_since_audible_edge),
-            undo_stack=self.undo_stack,
+            undo_stack=self.undo_stack, last_recognized=self.last_recognized,
         )
         self.pick, self.undo_stack = None, []
 
@@ -238,6 +240,7 @@ class State(_Corrected):  # skylos: ignore SKY-Q501 — State is intentionally t
             self.end_pick("source")
             return
         self.undo_stack = aside.undo_stack
+        self.last_recognized = aside.last_recognized
         self.last_vinyl = aside.last_vinyl
         self.last_vinyl_confidence_set_at = now_mono
         self.predicted_position = aside.predicted_position
@@ -316,6 +319,10 @@ class State(_Corrected):  # skylos: ignore SKY-Q501 — State is intentionally t
         # Track position that Shazam match confirmed; the offset above is
         # only valid for this track.
         self.last_shazam_match_position: str | None = None
+        # The record (release_id, else MBID) a match was last accepted for,
+        # and when, whichever way it was recognized. A match that a pick held
+        # against is not accepted.
+        self.last_recognized: tuple[int | str | None, datetime] | None = None
         # Unix wall-clock timestamp of the FIRST heartbeat that returned
         # unmatched after the most recent Shazam-confirmed match. Marks
         # the boundary where the prior track stopped being recognized —
@@ -398,6 +405,9 @@ class State(_Corrected):  # skylos: ignore SKY-Q501 — State is intentionally t
         # Cleared on album-lock change so a re-played album later
         # gets fresh chances. See docs/features/identify-guess-confirm/.
         self.dismissed_guesses: dict[tuple[int, str], float] = {}
+        # ((release_id, position), when) of the guess on screen, from the
+        # first time it was published.
+        self.guess_made: tuple[tuple[int | None, str], datetime] | None = None
 
     def _init_llm_context(self) -> None:
         # Most recent Shazam result seen by the orchestrator, stored even when

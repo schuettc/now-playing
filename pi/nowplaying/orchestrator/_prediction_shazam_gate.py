@@ -180,6 +180,9 @@ class _ShazamGateMixin:
             "pick held: kept=%s heard release=%s pos=%s title=%r run=%d",
             pick.track_position, release_id, position, title, pick.run,
         )
+        heard = pick_rules.on_record(pick, tracks, release_id, position, title)
+        if heard == (pick.release_id, pick.track_position):
+            state.last_recognized = (pick.release_id, datetime.now(timezone.utc))
         # The match says music is playing, and nothing else.
         state.unmatched_streak = 0
         state.pending_guess = None
@@ -280,6 +283,7 @@ class _ShazamGateMixin:
         state.last_vinyl = None
         state.last_vinyl_confidence_set_at = None
         state.last_shazam_match_unix_ts = None
+        state.last_recognized = None
         clear_first_miss_after_match(state)
         state.predicted_position = None
         state.side_timeline = None

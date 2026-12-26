@@ -109,4 +109,6 @@ async def undo(request: web.Request) -> web.Response:
     )
     if before is not None and _still_shows(state, before):
         await bcast.publish(_payload_of(state, before))
+    else:
+        await bcast.refresh()
     return web.json_response({"ok": True, "correction_id": correction_id})

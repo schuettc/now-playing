@@ -175,6 +175,7 @@ async def apply_new_lengths(state: "State", bcast, release_id: int) -> None:
     if shown and shown.get("source") == "vinyl" and shown.get("release_id") == release_id:
         payload = _payload_with_lengths(shown, known)
         if payload.get("guess"):
+            payload["ts"] = iso_z(datetime.now(timezone.utc))
             payload["guess"] = dict(payload["guess"])
             enrich_guess_contract(payload)
         await bcast.publish(payload)

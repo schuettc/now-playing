@@ -180,6 +180,7 @@ class PublishEnrichmentMixin:
             self._attach_pending_guess(payload)
             self._attach_learned_fingerprint_count(payload)
             self._attach_pick(payload)
+            self._note_guess(payload)
             return payload
         if has_id and identity != state.last_published_identity:
             self._adopt_heuristic_anchor(payload, identity)
@@ -188,7 +189,19 @@ class PublishEnrichmentMixin:
         self._attach_pending_guess(payload)
         self._attach_learned_fingerprint_count(payload)
         self._attach_pick(payload)
+        self._note_guess(payload)
         return payload
+
+    def _note_guess(self, payload: dict) -> None:
+        """Remember when the guess on screen was first made: publishing it
+        again does not make it new."""
+        guess = payload.get("guess")
+        if not guess:
+            self.state.guess_made = None
+            return
+        key = (payload.get("release_id"), guess["position"])
+        if self.state.guess_made is None or self.state.guess_made[0] != key:
+            self.state.guess_made = (key, datetime.now(timezone.utc))
 
     def _attach_pick(self, payload: dict) -> None:
         """Say which pick a vinyl payload is shown under, so its play is

@@ -318,6 +318,10 @@ class HeartbeatHandlersMixin:
         holds is shown with the timeline's start.
         """
         state = self.state
+        state.last_recognized = (
+            payload.get("release_id") or payload.get("release_mbid"),
+            datetime.now(timezone.utc),
+        )
         if offset_s is None:
             payload.pop("track_started_at", None)
         else:

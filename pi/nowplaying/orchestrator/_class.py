@@ -34,6 +34,10 @@ from nowplaying.orchestrator.fingerprint import _build_fingerprint_payload  # no
 
 log = logging.getLogger("nowplaying.main")
 
+# How often to look whether the screen has gone out of date or a guess has
+# run out.
+FEED_REFRESH_S = 5.0
+
 
 class Orchestrator(
     SonosHandlersMixin,
@@ -64,6 +68,19 @@ class Orchestrator(
         self.stop = stop
         self.llm = llm
         self.fingerprint_enabled = fingerprint_enabled
+
+    async def feed_loop(self) -> None:
+        """Keep what the clients are shown true as time passes. Its own
+        loop, so a recognizer that has stalled can't hold it back: that is
+        when the screen goes out of date."""
+        while not self.stop.is_set():
+            try:
+                await asyncio.wait_for(self.stop.wait(), timeout=FEED_REFRESH_S)
+            except asyncio.TimeoutError:
+                try:
+                    await self.bcast.refresh()
+                except Exception as e:  # noqa: BLE001 — one failed send must not end the loop
+                    log.warning("feed refresh failed: %r", e)
 
     async def hygiene_loop(self) -> None:
         stop = self.stop

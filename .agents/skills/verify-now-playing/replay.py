@@ -237,10 +237,12 @@ async def main() -> None:
         state=state, bcast=bcast, sonos_coord=None, stop=stop, llm=llm,
         fingerprint_enabled=fingerprints,
     )
+    refreshing = asyncio.create_task(orch.feed_loop())
     feeding = asyncio.create_task(feed(args.steps, orch, args.speed))
     print(json.dumps({"ready": f"http://127.0.0.1:{args.port}", "pid": os.getpid()}), flush=True)
     await stop.wait()
     feeding.cancel()
+    await refreshing
     await runner.cleanup()
 
 

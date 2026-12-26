@@ -133,6 +133,7 @@ class Pi:
         row = next(t for t in rel["tracks"] if t["position"] == position)
         await self.orch._publish_shazam_match(
             {
+                "ts": "2026-12-26T11:50:00Z",
                 "match_method": "shazam", "release_id": rid, "artist": rel["artist"],
                 "title": row["title"], "album": rel["title"],
                 "track_position": position, "track_position_s": 20.0,
