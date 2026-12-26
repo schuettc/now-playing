@@ -18,7 +18,7 @@ from nowplaying.api.feed import feed_view
 from nowplaying.api.snapshot import now_playing_snapshot_handler
 from nowplaying.main import State
 from nowplaying.orchestrator.pick import Pick
-from tests.test_pick_wiring import RID, _now, _pi
+from tests.test_pick_wiring import RID, _now, _parse, _pi
 
 SCHEMA = json.loads((Path(feed.__file__).parent / "feed.schema.json").read_text())
 VALID = jsonschema.Draft202012Validator(SCHEMA)
@@ -318,6 +318,54 @@ async def test_an_expired_guess_leaves_without_a_publish():
         pi.bcast._last["guess"] = {**pi.bcast._last["guess"], "expires_in_s": -1}
         await pi.bcast.refresh()
         assert pi.sent[-1]["guess"] is None
+
+
+async def _guess_the_last_of_the_side(pi) -> None:
+    await pi.shazam("A4")
+    pi.later(130)
+    await pi.miss()
+    assert pi.sent[-1]["guess"]["position"] == "A5"
+
+
+def _guessed_track_plays_on(pi, seconds: float) -> None:
+    pi.later(seconds)
+    at = pi.state.predicted_position
+    at["track_started_at"] = _iso(_parse(at["track_started_at"]) - timedelta(seconds=seconds))
+    pi.state.track_started_at = at["track_started_at"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("play_db")
+async def test_a_guess_sent_again_counts_down_from_its_tracks_start():
+    with _live() as pi:
+        await _guess_the_last_of_the_side(pi)
+        left = pi.sent[-1]["guess"]["expires_in_s"]
+        _guessed_track_plays_on(pi, 100)
+        await pi.miss(3)
+        assert _check(pi.sent[-1])["guess"]["expires_in_s"] == pytest.approx(left - 100, abs=2)
+        _guessed_track_plays_on(pi, 120)
+        await pi.miss(3)
+        assert _check(pi.sent[-1])["track_position"] == "A5"
+        assert pi.sent[-1]["guess"] is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("play_db")
+async def test_a_guess_with_less_time_left_is_no_new_play():
+    with _live() as pi:
+        await _guess_the_last_of_the_side(pi)
+        _guessed_track_plays_on(pi, 180)
+        said = []
+        publish = pi.bcast.publish
+
+        async def spy(payload):
+            said.append(await publish(payload))
+            return said[-1]
+
+        with mock.patch.object(pi.bcast, "publish", new=spy):
+            await pi.sonos("vinyl")
+        assert pi.sent[-1]["guess"]["expires_in_s"] < 20
+        assert said == [False]
 
 
 @pytest.mark.asyncio

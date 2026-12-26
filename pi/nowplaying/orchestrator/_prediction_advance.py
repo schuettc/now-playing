@@ -195,6 +195,11 @@ class _AdvanceMixin:
         )
         if payload is None:
             return None
+        # The guess is good until the predicted track ends, however often it
+        # is sent again.
+        started = state.predicted_position.get("track_started_at")
+        if started:
+            payload["track_started_at"] = started
         payload["guess"] = {
             "position": state.predicted_position["track_position"],
             "title": payload.get("title") or state.predicted_position.get("title"),

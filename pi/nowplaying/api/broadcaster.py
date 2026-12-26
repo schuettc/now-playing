@@ -54,6 +54,15 @@ _REAL_RECOGNITION_METHODS: frozenset[str] = frozenset(
 )
 
 
+def _content(payload: dict[str, Any], field: str) -> Any:
+    """A field as it says which play this is. A guess with less time left is
+    the same guess."""
+    value = payload.get(field)
+    if field == "guess" and value:
+        return {k: v for k, v in value.items() if k not in ("expires_in_s", "confidence")}
+    return value
+
+
 def _is_stopped_to_empty_vinyl(
     prev: dict[str, Any],
     curr: dict[str, Any],
@@ -114,7 +123,7 @@ def _payloads_are_redundant(
     """
     if prev is None:
         return False, ""
-    if all(prev.get(f) == curr.get(f) for f in PUBLISH_CONTENT_FIELDS):
+    if all(_content(prev, f) == _content(curr, f) for f in PUBLISH_CONTENT_FIELDS):
         return True, "content-identical"
     if _is_stopped_to_empty_vinyl(prev, curr):
         return True, "stopped-to-empty-vinyl"
