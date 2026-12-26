@@ -8,9 +8,28 @@
                 ["B1", "Window", 45], ["B2", "Attic", 40]]},
     {"id": 103, "artist": "The Paper Lanterns", "title": "Collected Singles", "year": 1979, "label": "Example Records", "catno": "EX-103",
      "tracks": [["A1", "Green Coat", 160], ["A2", "Night Ferry", 205], ["B1", "Winter Market", 190], ["B2", "Signal Hill", 171],
-                ["B3", "Letters From the Winter Market", 150]]}
+                ["B3", "Letters From the Winter Market", 150]]},
+    {"id": 104, "artist": "Cedar Avenue", "title": "Twelve Rooms", "year": 1988, "label": "Example Records", "catno": "EX-104",
+     "tracks": [["A1", "Hallway", 180], ["A2", "Kitchen", 175], ["A3", "Pantry", 190], ["A4", "Cellar", 170],
+                ["A5", "Study", 185], ["A6", "Parlor", 180], ["A7", "Landing", 175], ["A8", "Nursery", 190],
+                ["A9", "Closet", 170], ["A10", "Bathroom", 185], ["A11", "Loft", 180], ["A12", "Porch", 175]]}
   ],
   "sessions": [
+    {"days_ago": 80, "release_id": 104, "artist": "Cedar Avenue", "album": "Twelve Rooms", "source": "vinyl", "match_method": "shazam",
+     "tracks": [["A1", "Hallway"], ["A2", "Kitchen"], ["A3", "Pantry"], ["A4", "Cellar"], ["A5", "Study"], ["A6", "Parlor"],
+                ["A7", "Landing"], ["A8", "Nursery"], ["A9", "Closet"], ["A10", "Bathroom"], ["A11", "Loft"], ["A12", "Porch"]]},
+    {"days_ago": 70, "release_id": 104, "artist": "Cedar Avenue", "album": "Twelve Rooms", "source": "vinyl", "match_method": "shazam",
+     "tracks": [["A1", "Hallway"], ["A2", "Kitchen"], ["A3", "Pantry"], ["A4", "Cellar"], ["A5", "Study"], ["A6", "Parlor"],
+                ["A7", "Landing"], ["A8", "Nursery"], ["A9", "Closet"], ["A10", "Bathroom"], ["A11", "Loft"], ["A12", "Porch"]]},
+    {"days_ago": 60, "release_id": 104, "artist": "Cedar Avenue", "album": "Twelve Rooms", "source": "vinyl", "match_method": "shazam",
+     "tracks": [["A1", "Hallway"], ["A2", "Kitchen"], ["A3", "Pantry"], ["A4", "Cellar"], ["A5", "Study"], ["A6", "Parlor"],
+                ["A7", "Landing"], ["A8", "Nursery"], ["A9", "Closet"], ["A10", "Bathroom"], ["A11", "Loft"], ["A12", "Porch"]]},
+    {"days_ago": 50, "release_id": 104, "artist": "Cedar Avenue", "album": "Twelve Rooms", "source": "vinyl", "match_method": "shazam",
+     "tracks": [["A1", "Hallway"], ["A2", "Kitchen"], ["A3", "Pantry"], ["A4", "Cellar"], ["A5", "Study"], ["A6", "Parlor"],
+                ["A7", "Landing"], ["A8", "Nursery"], ["A9", "Closet"], ["A10", "Bathroom"], ["A11", "Loft"], ["A12", "Porch"]]},
+    {"days_ago": 40, "release_id": 104, "artist": "Cedar Avenue", "album": "Twelve Rooms", "source": "vinyl", "match_method": "shazam",
+     "tracks": [["A1", "Hallway"], ["A2", "Kitchen"], ["A3", "Pantry"], ["A4", "Cellar"], ["A5", "Study"], ["A6", "Parlor"],
+                ["A7", "Landing"], ["A8", "Nursery"], ["A9", "Closet"], ["A10", "Bathroom"], ["A11", "Loft"], ["A12", "Porch"]]},
     {"days_ago": 20, "release_id": 102, "artist": "Tin Orchard", "album": "Short Songs", "source": "vinyl", "match_method": "shazam",
      "tracks": [["A1", "Kettle"], ["A2", "Doorbell"], ["A3", "Stairs"]]},
     {"days_ago": 10, "release_id": 101, "artist": "The Paper Lanterns", "album": "Harbor Lights", "source": "vinyl", "match_method": "shazam",
@@ -18,6 +37,9 @@
     {"days_ago": 3, "release_id": 101, "artist": "The Paper Lanterns", "album": "Harbor Lights", "source": "vinyl", "match_method": "shazam",
      "tracks": [["A1", "Night Ferry"], ["A2", "Salt and Rope"], ["A3", "Low Tide"], ["A4", "The Lamp Room"]]},
     {"days_ago": 2, "release_id": null, "artist": "Glass Meridian", "album": "Far Stations", "source": "airplay", "match_method": "sonos-didl",
-     "tracks": [[null, "Platform Nine"], [null, "Slow Signal"]]}
+     "tracks": [[null, "Platform Nine"], [null, "Slow Signal"]]},
+    {"days_ago": 1, "release_id": 101, "artist": "The Paper Lanterns", "album": "Harbor Lights", "source": "vinyl", "match_method": "shazam",
+     "tracks": [["B1", "Paper Boats"], ["B1", "Paper Boats"], ["B1", "Paper Boats"], ["B1", "Paper Boats"],
+                ["B2", "Harbor Lights"], ["B3", "Last Train Inland"], ["B2", "Harbor Lights"]]}
   ]
 }

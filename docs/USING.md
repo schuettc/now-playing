@@ -10,6 +10,8 @@ Some records will need one tap from you when a track changes — the system asks
 
 Open `/wrapped` on your phone for a recap of the year's vinyl: minutes played, top records and artists, your listening clock, and a card to save as a PNG. Tap or use **Back** and **Next** to move between slides; `?year=2025` shows another year. The [README](../README.md#wrapped-your-year-on-vinyl) says how it counts and how to get it on an existing install.
 
+Open `/dashboard` for your top albums, how much you've listened, and everything you've played. That is also where you [fix a past play](#a-song-i-played-was-saved-under-the-wrong-name).
+
 ## What you see on the screen
 
 The kiosk has seven visible states. You will encounter all of them.
@@ -153,6 +155,18 @@ Should rarely happen on records the system has seen before. If it does, the upco
 ### "I dropped a different record but the kiosk still shows the old one"
 
 Wait one heartbeat (~15 seconds). The cascade needs one capture cycle to notice the audio doesn't match the locked album, then it re-locks on the new album.
+
+### "A song I played was saved under the wrong name"
+
+Open `http://<pi-hostname>.local:8080/dashboard` on a computer or phone. **Recent plays** lists the songs you played from records, newest first; **Show earlier plays** goes back as far as the Pi has saved.
+
+- **Change** opens the record's tracks under the song. Click the right one and it is saved. If it was another record, choose **Different record**, pick or search for it, then click the track.
+- **Remove** takes out a song that shouldn't be there. It stays in the list, crossed out.
+- **Undo** takes back either one.
+
+Your top albums, activity, play counts and [Wrapped](../README.md#wrapped-your-year-on-vinyl) follow at once. If the song came from a pick of yours, what the system learned from that pick is forgotten too, and Undo doesn't bring that back; it learns again the next time. A song already sent to Last.fm stays there as it was sent.
+
+**Everything** also lists AirPlay and streaming, which can't be changed.
 
 ### "Album art looks wrong"
 

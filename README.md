@@ -81,7 +81,7 @@ uv run python scripts/discogs_sync.py
 cd ~/now-playing && sudo bash pi/systemd/install.sh
 ```
 
-Open `http://<pi-hostname>.local:8080/` in a browser. For a recap of your year on vinyl, see [Wrapped](#wrapped-your-year-on-vinyl).
+Open `http://<pi-hostname>.local:8080/` in a browser. For a recap of your year on vinyl, see [Wrapped](#wrapped-your-year-on-vinyl). To see what you've played and fix a song saved under the wrong name, open `/dashboard` ([how](docs/USING.md#a-song-i-played-was-saved-under-the-wrong-name)).
 
 ### Ask Claude
 
