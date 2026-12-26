@@ -442,7 +442,7 @@ fields so the kiosk can render without a Discogs match:
 | Track identity split | `lib/art.ts` — `trackIdentityOf`; `components/now-playing/TrackLayout.tsx` | TrackInfo animates on every track change; AlbumArt stays mounted until release changes. |
 | Source-badge rules | `components/StatusPill.tsx` — `pillContent` | Color dot + method label. Hidden when idle. |
 | Corrections | `lib/correct.ts` | `sayPlaying`, `undo` and `forget`: the only callers of the correction requests. |
-| Correction card | `components/now-playing/CorrectionCard.tsx`; `correctionCardState.ts` — `cardFor` | One card level with the bottom of the cover: "Undone" for ten seconds, "May be out of date", or "You picked this" with Undo. None while the guess card shows. |
+| Correction card | `components/now-playing/CorrectionCard.tsx`; `correctionCardState.ts` — `cardFor` | One card level with the bottom of the cover: "Undone" for ten seconds, "May be out of date", or Undo while a pick holds. None while the guess card shows. |
 | Tapped row | `hooks/useIdentifyState.ts` — `currentPosition` | A tapped row lights at once, until the feed shows a pick made since. |
 | Predicted italic | `components/TrackInfo.tsx` — `buildTitleClass` | `data.predicted === true` → italic title at 85% opacity. No badge. |
 | Display-mode hierarchy | `hooks/useScreenState.ts` — `ScreenState` | Priority: idle → NEEDS_ID → AirPlay → VinylIdentifying → Track. |

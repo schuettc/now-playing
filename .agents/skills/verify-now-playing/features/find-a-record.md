@@ -15,7 +15,7 @@ node .agents/skills/verify-now-playing/drives/find-a-record.mjs; echo "exit $?"
 | Type `lanterns harbor` | `getByRole('textbox', { name: 'Search' })` | One record, `Harbor Lights`. |
 | Tap Done | `getByRole('button', { name: 'Done', exact: true })` | The keyboard goes away. |
 | Tap the record | `getByRole('button', { name: /Harbor Lights.*The Paper Lanterns/ }).last()` | It opens with every track of both sides. |
-| Tap B2 | `getByRole('button', { name: 'B2 Harbor Lights' })` | "Set as playing · B2", then `/` after 1.5 seconds with "Harbor Lights" on side B, and the card "You picked this" with Undo. |
+| Tap B2 | `getByRole('button', { name: 'B2 Harbor Lights' })` | "Set as playing · B2", then `/` after 1.5 seconds with "Harbor Lights" on side B, and Undo at the bottom left. |
 
 ## Gotchas
 

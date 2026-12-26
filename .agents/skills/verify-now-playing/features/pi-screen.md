@@ -14,16 +14,16 @@ It takes about two minutes. At each card it checks that the card ends level with
 |---|---|---|
 | Open `/` | text `Matching against your collection…` | "Listening" and a turning record. |
 | Match `Night Ferry` | `h1`; pill `getByRole('button', { name: 'Something wrong?' })` | Title, artist and album; side A with A1 lit; pill "Shazam · matched" (`data-state="confirmed-shazam"`). No card. |
-| Tap A3 | `getByTestId('tappable-row-A3')`; the lit row has `data-row-state="current"`; `getByTestId('correction-card')` with `data-card="picked"` | "Low Tide", A3 lit with a purple dot, pill "Picked by you", card "You picked this" with Undo. |
+| Tap A3 | `getByTestId('tappable-row-A3')`; the lit row has `data-row-state="current"`; `getByTestId('correction-card')` with `data-card="picked"` | "Low Tide", A3 lit with a purple dot, pill "Picked by you", and Undo at the bottom left. |
 | Match `Night Ferry` twice | | Still A3. |
 | Tap Undo | `data-card="undone"` | "Night Ferry" is back; "Undone" for ten seconds, then no card. |
 | Tap A2, then the pill, then "Wrong track" | `getByTestId('something-wrong-picker')`, rows `something-wrong-row-<kind>` | A sheet: Wrong track, Wrong song entirely, Change album art. Then the search page at `/lookup?from=admin&scope=track` with this record open. |
 | Tap A3 there | `getByRole('button', { name: 'A3 Low Tide' })` | "Set as playing · A3", then `/` after 1.5 seconds with "Low Tide". Only A3 is lit. |
 | Tap Undo twice | | "Salt and Rope", then "Night Ferry". |
-| Match `Night Ferry`, then "Wrong album", then `Collected Singles` | `something-wrong-row-wrong-album`; `getByTestId('alternates-modal')` | The same song on the other record; card "You picked this record". |
+| Match `Night Ferry`, then "Wrong album", then `Collected Singles` | `something-wrong-row-wrong-album`; `getByTestId('alternates-modal')` | The same song on the other record; Undo at the bottom left. |
 | Match its B3 | | A title of three lines; the card has not moved. |
 | Tap Undo, match `Kettle` three seconds from its end, then a miss | `getByTestId('guess-confirm-card')` | "Doorbell" in italics with "Best guess". No other card. |
-| Tap "Yes, that's Doorbell" | | Card "You picked this". |
+| Tap "Yes, that's Doorbell" | | Undo at the bottom left. |
 | Match `Attic` near its end | `data-card="out-of-date"` | About 35 seconds after: "May be out of date", pill "Last matched 1 min ago", an amber dot in the list. The minutes go up by themselves. |
 | Tap "What's playing?" | | The search page with this record open. |
 

@@ -44,7 +44,7 @@ await drive('pi-screen', '/', async (page, shot) => {
 
   await row('A3').click();
   await title('Low Tide');
-  await says('picked', 'You picked this Undo', 'Picked by you');
+  await says('picked', 'Undo', 'Picked by you');
   assert.deepEqual(await lit(), ['tappable-row-A3']);
   assert.equal((await onScreen()).certainty, 'picked');
   await inPlace(1);
@@ -54,12 +54,12 @@ await drive('pi-screen', '/', async (page, shot) => {
   await feed(lanterns('Night Ferry', 60));
   await feed(lanterns('Night Ferry', 75));
   assert.equal((await onScreen()).track_position, 'A3');
-  await says('picked', 'You picked this Undo', 'Picked by you');
+  await says('picked', 'Undo', 'Picked by you');
   await shot('held-against-two-matches');
 
   await button('Undo').click();
   await title('Night Ferry');
-  await says('undone', 'Undone The Pi also forgot what it learned from your pick.', 'Shazam · matched');
+  await says('undone', 'Undone', 'Shazam · matched');
   assert.equal((await onScreen()).pick, null);
   await inPlace();
   await shot('undone');
@@ -92,18 +92,18 @@ await drive('pi-screen', '/', async (page, shot) => {
   await page.getByTestId('something-wrong-row-wrong-album').click();
   await page.getByTestId('alternates-modal').getByRole('button', { name: /Collected Singles/ }).click();
   await page.getByText('Collected Singles').first().waitFor();
-  await says('picked', 'You picked this record Undo', 'Picked by you');
+  await says('picked', 'Undo', 'Picked by you');
   await inPlace();
   await shot('record-only');
 
   // A title of three lines leaves the card where it is.
   await feed(lanterns('Letters From the Winter Market', 5));
   await title('Letters From the Winter Market');
-  await says('picked', 'You picked this record Undo', 'Picked by you');
+  await says('picked', 'Undo', 'Picked by you');
   await inPlace(3);
   await shot('three-line-title');
   await button('Undo').click();
-  await says('undone', 'Undone The Pi also forgot what it learned from your pick.');
+  await says('undone', 'Undone');
   await card.waitFor({ state: 'detached', timeout: 11_000 });
 
   // The song ends and the next is a guess: its card is the only one.
@@ -117,7 +117,7 @@ await drive('pi-screen', '/', async (page, shot) => {
   await buttonsCanBeHit(page);
   await shot('guess');
   await button("Yes, that's Doorbell").click();
-  await says('picked', 'You picked this Undo', 'Picked by you');
+  await says('picked', 'Undo', 'Picked by you');
 
   // The last track of a side is over and nothing more is recognized.
   await feed(orchard('Attic', 37));
@@ -128,7 +128,7 @@ await drive('pi-screen', '/', async (page, shot) => {
   await page.waitForTimeout(10_000); // over by now, and not said yet
   assert.equal((await onScreen()).out_of_date, false);
   await page.locator('[data-card="out-of-date"]').waitFor({ timeout: 40_000 });
-  await says('out-of-date', 'May be out of date Nothing recognized for 1 minute. The next song may be playing. What’s playing?', 'Last matched 1 min ago');
+  await says('out-of-date', 'May be out of date Nothing recognized for 1 minute. What’s playing?', 'Last matched 1 min ago');
   await inPlace(1);
   // It counts on by itself: the browser's clock moves, the server sends nothing.
   await page.evaluate(() => {
@@ -136,7 +136,7 @@ await drive('pi-screen', '/', async (page, shot) => {
     Date.now = () => now() + 180_000;
   });
   await page.waitForTimeout(1500);
-  await says('out-of-date', 'May be out of date Nothing recognized for 3 minutes. The next song may be playing. What’s playing?', 'Last matched 3 min ago');
+  await says('out-of-date', 'May be out of date Nothing recognized for 3 minutes. What’s playing?', 'Last matched 3 min ago');
   await shot('out-of-date');
   await button('What’s playing?').click();
   await page.waitForURL('**/lookup?from=admin&scope=track');
